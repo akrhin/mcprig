@@ -1,6 +1,7 @@
 package manager
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -254,6 +255,11 @@ func TestP6R6ReloadBudgetCoversWholeOperation(t *testing.T) {
 	e.addServer(t, "a")
 	id := e.addSet(t, "budget", "a")
 	status(t, e.do(t, http.MethodPost, "/api/sets/"+id+"/start", nil), http.StatusOK)
+	// Отличающееся значение, которого нет в servers.json после START: после
+	// committed-ответа именно оно доказывает, что reload успел записать файл.
+	if _, err := e.m.store.UpdateSet(id, json.RawMessage(`{"idle_timeout":"42s"}`)); err != nil {
+		t.Fatalf("подготовка idle_timeout: %v", err)
+	}
 
 	releaseTool := holdToolLock(t, toollock.Path(e.dir, id))
 	released := false
@@ -345,8 +351,12 @@ func TestP6R6ReloadBudgetCoversWholeOperation(t *testing.T) {
 		t.Fatal("SIGHUP отправлен при исчерпанном остатке reloadBudget")
 	default:
 	}
-	if _, err := os.Stat(filepath.Join(e.dir, "sets", id, "servers.json")); err != nil {
+	serverCfg, err := os.ReadFile(filepath.Join(e.dir, "sets", id, "servers.json"))
+	if err != nil {
 		t.Fatalf("servers.json не записан до исчерпания бюджета: %v", err)
+	}
+	if !strings.Contains(string(serverCfg), `"idle_timeout": "42s"`) {
+		t.Fatalf("servers.json не содержит новое сохранённое значение после committed-ответа: %s", serverCfg)
 	}
 	if _, err := os.Stat(ReloadRequestPath(e.dir, id)); !os.IsNotExist(err) {
 		t.Fatalf("reload.request записан при исчерпанном бюджете: %v", err)

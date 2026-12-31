@@ -119,6 +119,23 @@
   (`store.go:33,160-161,265-266,583-584`) in normalize/seed/AddSet and kept by
   snapshots and `UpdateSet`; the registry JSON schema is unchanged. `CanonicalKeys`
   (`keys.go:43`) remains the read-only normalized key view.
+- **R7 durability outcome, bounded lookup and cleanup outside the lock (2026-12-31).**
+  `commitLockedOutcome` (`store.go:320`) splits a pre-commit error (memory
+  unchanged, returned as `err`) from a post-commit durability failure (memory
+  follows disk, returned as `warning`); `commitLocked` (`:340`) keeps the old
+  error semantics for other callers, and `RevokeKeyWithWarning` (`:855`)
+  returns `(remaining, warning, err)` while `RevokeKey` (`:840`) wraps it.
+  `SetWriteAtomicForTest` (`:354`) is the test seam for cross-package durability
+  injection. `pendingIDs`/`pendingPorts` (`:34-38`, `reserveLocked` `:619`,
+  `releaseLocked` `:629`) reserve a validated id and port while `AddSetAfter`
+  (`:642`) runs `beforePublish` WITHOUT `Store.mu`, so recursive directory
+  cleanup cannot block registry reads, reloads or key revocations of other
+  sets; after the callback it re-locks, releases the reservation, re-checks
+  id/port/server conflicts and `portBusy`, and only then commits. `validate.go`
+  and `allocPortLocked` (`:922`) treat pending ports as occupied. `SetContext`
+  (`:534`) waits for `Store.mu` via `TryLock` + 1 ms ticker and returns
+  `ctx.Err()` at the deadline instead of blocking an API request past its
+  budget.
 
 ## Flow
 - **Read.** `registry.Open(dataDir)` (`internal/manager/api.go:181`) → read file →
@@ -139,11 +156,13 @@
   `DeleteServer` also strips the name from every set, leaving an empty set as a
   legal state (decision 0004 — `store.go:456-482`).
 - **Write one set.** `AddSet` delegates to `AddSetAfter(raw, nil)`
-  (`store.go:560,569`); `AddSetAfter` validates the full request and port
-  conflicts under the store lock and then runs `beforePublish` while still
-  holding the lock before keys are issued or the set is published, returning a
-  callback error unchanged and storing nothing — the manager uses it to clear
-  leftovers of a deleted set only after validation. `buildSet(nil, in)`: the id comes from `id`, else
+  (`store.go:560,642`); `AddSetAfter` validates the full request and port
+  conflicts under the store lock, reserves the validated id and port, then
+  runs `beforePublish` WITHOUT the store lock before keys are issued or the
+  set is published; after the callback it re-locks, re-checks conflicts and
+  commits atomically, returning a callback error unchanged and storing nothing
+  — the manager uses it to clear leftovers of a deleted set only after
+  validation. `buildSet(nil, in)`: the id comes from `id`, else
   `name`, with only case and surrounding spaces normalised — a value outside the
   path pattern is refused, never slugged into another id (`validate.go:421-437`);
   a new set with id/name `all` after lowercasing is refused `400` naming the
@@ -165,8 +184,10 @@
 - **Keys.** `IssueKey(setID, profile, label)` appends a key — `Label` and the old
   `Note` name both, so a downgraded binary keeps reading the signature — rewrites
   `Set.Token = activeToken(keys)`, returns the plaintext token once (`store.go:621-652`).
-  `RevokeKey` stamps `RevokedAt` and reports the remaining active count, zero meaning
-  "stop the set" (`store.go:653-689`). `SetKeyNote` writes `Label` and `Note`
+  `RevokeKeyWithWarning` stamps `RevokedAt`, reports the remaining active count
+  (zero meaning "stop the set") and separates a post-commit durability warning
+  from a pre-commit error; `RevokeKey` wraps it with the old error semantics
+  (`store.go:840-887`). `SetKeyNote` writes `Label` and `Note`
   (`store.go:690-716`).
   `PublicSet` is the client-facing projection: no tokens, no `LastState`, `Resume`
   as set by the operator, per-key `PublicKey`,

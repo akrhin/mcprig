@@ -786,34 +786,65 @@ func (m *Manager) restoreNestedAnswer(ctx context.Context, e *entry, res *mcp.Ca
 		}
 		return out
 	}
-	if len(res.Content) != 1 {
-		return res
+	var text *mcp.TextContent
+	for _, item := range res.Content {
+		if t, ok := item.(*mcp.TextContent); ok && nestedCutRef(t.Text) != "" {
+			text = t
+			break
+		}
 	}
-	text, ok := res.Content[0].(*mcp.TextContent)
-	if !ok {
+	if text == nil {
 		return res
 	}
 	ref := nestedCutRef(text.Text)
-	if ref == "" {
-		return res
-	}
 	full, err := m.readNestedDump(ctx, e, ref)
 	if err != nil {
 		if res.StructuredContent != nil {
 			// Ветка C: структура цела и не является маркером; подменять её
 			// текстом нельзя, поэтому пометка дописывается только к Content.
-			// Токен внутренней выгрузки в тексте не оставляем.
+			// Токен внутренней выгрузки в тексте не оставляем; полученные
+			// нетекстовые блоки остаются клиенту.
 			cp := *res
 			note := "полный ответ внутреннего набора недоступен: " + err.Error() +
 				"; токен выгрузки убран, путь или маркер могут остаться"
-			cp.Content = []mcp.Content{&mcp.TextContent{Text: stripNestedSpillToken(text.Text) + "\n[" + note + "]"}}
+			content := []mcp.Content{&mcp.TextContent{Text: stripNestedSpillToken(text.Text) + "\n[" + note + "]"}}
+			content = append(content, nonTextContent(res.Content)...)
+			cp.Content = content
 			return &cp
 		}
 		return annotateNestedCut(res, text.Text, err)
 	}
+	if rawRes, ok := nestedRawTextDump(res, full); ok {
+		return withoutToolOutMeta(rawRes)
+	}
 	cp := *res
-	cp.Content = []mcp.Content{&mcp.TextContent{Text: full}}
+	content := []mcp.Content{&mcp.TextContent{Text: full}}
+	content = append(content, nonTextContent(res.Content)...)
+	cp.Content = content
 	return &cp
+}
+
+// nestedRawTextDump recognizes a mixed text-fallback cut whose dump holds the
+// full raw CallToolResult JSON: the wire result carried non-text blocks beside
+// the text marker, and the dump decodes as a result with structure and a
+// non-text block. A plain JSON text answer stays a text answer.
+func nestedRawTextDump(res *mcp.CallToolResult, full string) (*mcp.CallToolResult, bool) {
+	if len(nonTextContent(res.Content)) == 0 {
+		return nil, false
+	}
+	dec := json.NewDecoder(strings.NewReader(full))
+	dec.UseNumber()
+	var dumped mcp.CallToolResult
+	if err := dec.Decode(&dumped); err != nil {
+		return nil, false
+	}
+	if dumped.StructuredContent == nil || len(dumped.Content) == 0 {
+		return nil, false
+	}
+	if len(nonTextContent(dumped.Content)) == 0 {
+		return nil, false
+	}
+	return &dumped, true
 }
 
 // nestedRawDump recognizes a mixed structural cut whose dump holds the full
@@ -947,9 +978,11 @@ func replaceStructuredResult(res *mcp.CallToolResult, value any) (*mcp.CallToolR
 	if err != nil {
 		return nil, err
 	}
+	content := []mcp.Content{&mcp.TextContent{Text: string(raw)}}
+	content = append(content, nonTextContent(res.Content)...)
 	return &mcp.CallToolResult{
 		IsError:           res.IsError,
-		Content:           []mcp.Content{&mcp.TextContent{Text: string(raw)}},
+		Content:           content,
 		StructuredContent: value,
 		Meta:              res.Meta,
 	}, nil
@@ -1309,9 +1342,11 @@ func annotateStructuredCut(res *mcp.CallToolResult, note string) (*mcp.CallToolR
 	if err != nil {
 		return nil, false
 	}
+	content := []mcp.Content{&mcp.TextContent{Text: string(raw)}}
+	content = append(content, nonTextContent(res.Content)...)
 	return &mcp.CallToolResult{
 		IsError:           res.IsError,
-		Content:           []mcp.Content{&mcp.TextContent{Text: string(raw)}},
+		Content:           content,
 		StructuredContent: root,
 		Meta:              res.Meta,
 	}, true
@@ -1325,11 +1360,14 @@ func cloneShallowMap(m map[string]any) map[string]any {
 	return out
 }
 
-// replaceResultText подменяет content, сохраняя IsError и Meta ответа.
+// replaceResultText подменяет текстовый блок, сохраняя IsError, Meta и
+// уже доставленные нетекстовые блоки ответа.
 func replaceResultText(res *mcp.CallToolResult, text string) *mcp.CallToolResult {
+	content := []mcp.Content{&mcp.TextContent{Text: text}}
+	content = append(content, nonTextContent(res.Content)...)
 	return &mcp.CallToolResult{
 		IsError: res.IsError,
-		Content: []mcp.Content{&mcp.TextContent{Text: text}},
+		Content: content,
 		Meta:    res.Meta,
 	}
 }

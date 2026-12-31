@@ -200,9 +200,19 @@ func (m *Manager) truncateStructuredResult(ctx context.Context, res *mcp.CallToo
 	}
 	// Mixed results (small non-text blocks beside a structured payload) spill
 	// the full raw response, not just the structure, so an attachment survives
-	// in the dump; small non-text blocks are also kept beside the cut result.
+	// in the dump; non-text blocks share maxBytes with content[0] and stay on
+	// the wire only when the whole cut fits the shared budget.
 	nonText := nonTextContent(res.Content)
 	mixed := len(nonText) > 0
+	nonTextSize := 0
+	if mixed {
+		nonTextSize = nonTextBytes(nonText)
+	}
+	textBudget := maxBytes
+	reserveBlocks := mixed && nonTextSize > 0 && nonTextSize < maxBytes
+	if reserveBlocks {
+		textBudget = maxBytes - nonTextSize
+	}
 	var path, token string
 	var head []byte
 	var total int64
@@ -215,36 +225,60 @@ func (m *Manager) truncateStructuredResult(ctx context.Context, res *mcp.CallToo
 		return nil, err
 	}
 	target := m.locateToolOut(ctx, path, token)
-	if tree, out, ok, err := truncateFastMCPTree(ctx, compact, maxBytes, target.ref, target.localPath); err != nil {
+	cleanup := func() {
 		_ = os.Remove(path)
 		_ = os.Remove(toolout.OwnerPath(path))
-		return nil, err
-	} else if ok {
-		cut := cutResult(res, string(out), tree)
-		if mixed && nonTextBytes(nonText) <= maxBytes {
+	}
+	// build cuts the compact payload within budget; withBlocks appends the
+	// non-text blocks only when content[0] + blocks fit maxBytes. fits reports
+	// whether content[0] itself stayed within budget (a tiny-cap marker may
+	// exceed it, in which case the caller retries at the full cap without
+	// blocks).
+	build := func(budget int, withBlocks bool) (out *mcp.CallToolResult, fits bool, err error) {
+		if tree, raw, ok, err := truncateFastMCPTree(ctx, compact, budget, target.ref, target.localPath); err != nil {
+			return nil, false, err
+		} else if ok {
+			cut := cutResult(res, string(raw), tree)
+			if withBlocks && len(raw)+nonTextSize <= maxBytes {
+				cut.Content = append(cut.Content, nonText...)
+			}
+			return cut, len(raw) <= budget, nil
+		}
+		tree, raw, ok, err := truncateStructuredTree(compact, budget, target.ref, target.localPath)
+		if err != nil {
+			return nil, false, err
+		}
+		if !ok {
+			if mixed {
+				text, _ := fitCut(string(head), budget, target.marker(path, total), false)
+				cut := cutResult(res, text, nil)
+				if withBlocks && len(text)+nonTextSize <= maxBytes {
+					cut.Content = append(cut.Content, nonText...)
+				}
+				return cut, len(text) <= budget, nil
+			}
+			return m.cutTextWithSpill(ctx, res, string(compact), maxBytes, path, token, nil), true, nil
+		}
+		cut := cutResult(res, string(raw), tree)
+		if withBlocks && len(raw)+nonTextSize <= maxBytes {
 			cut.Content = append(cut.Content, nonText...)
 		}
-		return cut, nil
+		return cut, len(raw) <= budget, nil
 	}
-	tree, out, ok, err := truncateStructuredTree(compact, maxBytes, target.ref, target.localPath)
-	if err != nil {
-		_ = os.Remove(path)
-		_ = os.Remove(toolout.OwnerPath(path))
-		return nil, err
-	}
-	if !ok {
-		if mixed {
-			// The dump already holds the full raw response; mark the wire cut.
-			text, _ := fitCut(string(head), maxBytes, target.marker(path, total), false)
-			return cutResult(res, text, nil), nil
+	if reserveBlocks {
+		cut, fits, err := build(textBudget, true)
+		if err != nil {
+			cleanup()
+			return nil, err
 		}
-		// Non-map root or skeleton too large: text-only cut of the compact JSON;
-		// the dump already contains the full original compact payload.
-		return m.cutTextWithSpill(ctx, res, string(compact), maxBytes, path, token, nil), nil
+		if fits {
+			return cut, nil
+		}
 	}
-	cut := cutResult(res, string(out), tree)
-	if mixed && nonTextBytes(nonText) <= maxBytes {
-		cut.Content = append(cut.Content, nonText...)
+	cut, _, err := build(maxBytes, false)
+	if err != nil {
+		cleanup()
+		return nil, err
 	}
 	return cut, nil
 }

@@ -105,8 +105,11 @@ func Content(item mcp.Content, secrets []string) (mcp.Content, bool) {
 	case *mcp.ResourceLink:
 		clone := *c
 		changed := false
-		for _, field := range []*string{&clone.URI, &clone.Name, &clone.Title, &clone.Description, &clone.MIMEType} {
-			if v, ok := String(*field, secrets); ok {
+		if v, ok := maskURI(clone.URI, secrets); ok {
+			clone.URI, changed = v, true
+		}
+		for _, field := range []*string{&clone.Name, &clone.Title, &clone.Description, &clone.MIMEType} {
+			if v, ok := maskText(*field, secrets); ok {
 				*field, changed = v, true
 			}
 		}
@@ -208,10 +211,11 @@ func ResourceContents(rc *mcp.ResourceContents, secrets []string) (*mcp.Resource
 	if v, ok := maskText(cp.Text, secrets); ok {
 		cp.Text, changed = v, true
 	}
-	for _, field := range []*string{&cp.URI, &cp.MIMEType} {
-		if v, ok := String(*field, secrets); ok {
-			*field, changed = v, true
-		}
+	if v, ok := maskURI(cp.URI, secrets); ok {
+		cp.URI, changed = v, true
+	}
+	if v, ok := maskText(cp.MIMEType, secrets); ok {
+		cp.MIMEType, changed = v, true
 	}
 	if meta, ok := Meta(cp.Meta, secrets); ok {
 		cp.Meta, changed = meta, true
@@ -453,6 +457,13 @@ func Text(s string, secrets []string) (string, bool) {
 // with the numeric secret quoted as "***", ordinary text keeps the plain mask.
 func maskText(s string, secrets []string) (string, bool) {
 	return Text(s, secrets)
+}
+
+// maskURI masks a URI/link target by literal and numeric-token boundaries only;
+// a URI is not a JSON document, and non-secret URL text stays byte-for-byte.
+func maskURI(s string, secrets []string) (string, bool) {
+	masked := newMasker(secrets).scrubPlain(s)
+	return masked, masked != s
 }
 
 func (k masker) text(s string) (string, bool) {

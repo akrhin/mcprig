@@ -403,8 +403,25 @@ decides whether a running set is reloaded, restarted or left alone.
   returning the honest committed outcome without SIGHUP when no budget remains.
   `apiSetAdd` (`api.go:1858`) uses `Store.AddSetAfter` (`store.go:569`):
   validation and port-conflict checks run before `removeSetDir` inside the
-  callback, cleanup failure maps to `setDirCleanupError` (`api.go:2294`) and
-  `409`, and an invalid CREATE leaves the leftover directory untouched.
+  callback (outside the global registry lock since R7), cleanup failure maps to
+  `setDirCleanupError` (`api.go:2294`) and `409`, and an invalid CREATE leaves
+  the leftover directory untouched.
+- **R7 durability warning, bounded lookup and cleanup hook (2026-12-31).**
+  `apiKeyRevoke` (`api.go:2764`) uses `Store.RevokeKeyWithWarning`
+  (`api.go:2805`): a post-commit durability failure becomes scrubbed
+  `durabilityMsg`, logs WARN (`api.go:2816-2820`), and the revocation still
+  runs the fresh-state/instance-guarded path (last key stops via
+  `stopSetLocked`, a remaining key delivers via `deliverKeys`; Windows
+  reload-unsupported still stops with `reloadError`), answering `200` with the
+  usual fields plus `durabilityError` (`api.go:2874-2876`); a pre-commit error
+  returns before any apply. `apiSetReload` (`api.go:2160`) uses
+  `Store.SetContext` with `opDeadline` for the initial lookup (`api.go:2167`)
+  and the fresh lookup under the set lock (`api.go:2202`), returning a bounded
+  scrubbed `500` on deadline instead of exceeding `reloadBudget`. `apiSetAdd`
+  (`api.go:1862`) keeps cleanup under the per-set lock with the
+  `setDirCleanupHook` test seam (`api.go:1860,1912-1914`), outside the global
+  registry lock via `AddSetAfter` reservations; the reload-budget test now
+  checks the `servers.json` actually written.
 
 ## Flow
 

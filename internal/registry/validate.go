@@ -514,6 +514,9 @@ func (s *Store) buildSet(cur *Set, in map[string]json.RawMessage) (*Set, error) 
 			return nil, busyErr{fmt.Sprintf("порт %d занят набором %s", out.Port, other.ID)}
 		}
 	}
+	if s.pendingPorts[out.Port] {
+		return nil, busyErr{fmt.Sprintf("порт %d занят другим созданием", out.Port)}
+	}
 	// Порт из тела при правке: незанятый в реестре ещё не значит свободный в
 	// системе, иначе рестарт набора упадёт уже после записи.
 	if cur != nil && explicitPort && cur.Port != out.Port && portBusy(out.Port) {

@@ -706,7 +706,7 @@ Input:
 | `command` | alias for `command_name`; `list_commands` returns the name in the `command` field, so either key works. Sending both with different values is an error. The input schema is flat (`type: "object"`, `required: ["server"]` only): `command_name` and `command` are optional in it and the runtime checks that one of them is given (or both are equal); a call without either is refused before the upstream runs with `укажите command_name (или command)`. `list_commands` has neither `required` nor `anyOf` (`server` or `servers` is checked at runtime), and `invoke_many.calls.items` is a flat object with `required: ["server"]` and no `envelope` or `maxBytes` field, so TypeScript clients type the meta-tool inputs instead of falling back to `unknown` |
 | `parameters` | optional plain JSON object; `null`, an empty string and an omitted field mean `{}`. A non-object on raw MCP (a number, array, non-JSON string or a JSON-encoded string of an object) is refused as `invalid_args` with `parameters: ожидался объект`; the `execute` harness may convert a JS string itself, but the proxy contract is an object |
 | `timeoutMs` | optional limit for this call in ms, 1000 to 600000; `0` or absent means the set's `requestTimeout`. It bounds the whole call, preparation included: server/path resolution (`resolveServer`, including reading the root's catalog or `list_servers` for `<set>/<server>` paths), catalog/quarantine descriptor reads (`tools/list`), nested `describe_commands`, preflight, rate limit and slot wait, not only the upstream `tools/call`. Out of range is refused before anything runs as `isError: true` with `timeoutMs: допустимо от 1000 до 600000 мс` |
-| `maxBytes` | optional cap on the returned answer's payload in bytes; default 32768, at most 1048576; `0` means the default, and a negative value or one above 1048576 is an error. For a result with `structuredContent` it bounds the compact JSON of the returned `structuredContent` (the same bytes `content[0].text` carries on a structured cut; a large text `Content` beside a fitting `structuredContent` does not bypass it — only that text is cut, and non-text `Content` goes to the raw fallback; see Descriptor quarantine below); for a text-only result it bounds the returned text including the marker. An answer within the cap comes back unchanged. The catalog tools `list_commands` and `describe_commands` are the exception: they cut nothing unless `maxBytes` is given |
+| `maxBytes` | optional cap on the returned answer's payload in bytes; default 32768, at most 1048576; `0` means the default, and a negative value or one above 1048576 is an error. For a result with `structuredContent` it bounds the compact JSON of the returned `structuredContent` (the same bytes `content[0].text` carries on a structured cut; a large text `Content` beside a fitting `structuredContent` does not bypass it — only that text is cut, and non-text `Content` goes to the raw fallback; see Descriptor quarantine below); for a text-only result it bounds the returned text including the marker. With mixed non-text blocks the cap is shared: `content[0]` and the kept blocks together stay within `maxBytes`. An answer within the cap comes back unchanged. The catalog tools `list_commands` and `describe_commands` are the exception: they cut nothing unless `maxBytes` is given |
 | `envelope` | optional boolean, `false` by default. With `true` the answer is a stable flat envelope object in `structuredContent` and the same compact JSON in `content[0].text` (see below). Any other JSON type (a string such as `"yes"`, a number, an object) is refused before the upstream runs as `isError: true` with a text naming the boolean type; extra top-level keys are still rejected, and `envelope` is on the allowed list. Both checks before the envelope is installed (extra top-level keys and a non-boolean `envelope`) return a bare `isError: true` result without the envelope; every refusal after them is wrapped. Non-text MCP blocks are kept after the JSON envelope text and counted in the optional `non_text_blocks` field |
 
 In Code Mode (`execute`) `r` is the unwrapped value, not a `CallToolResult`: without `envelope` it is the upstream result the harness unpacks (usually the upstream `structuredContent` object, or parsed JSON/text); with `envelope: true` a success returns the bare envelope object (`r.ok === true`, seven keys, plus `non_text_blocks` when non-text blocks were present), while any refusal wrapped in the envelope keeps `isError: true`, so `execute` throws an `Error` whose `e.message` is the JSON envelope (`ok: false`, eight keys, or nine with `non_text_blocks`). Only the pre-envelope refusals (`strictArgs` extra/mistyped keys and a non-boolean `envelope`) stay plain text in `e.message`. Protocol `_meta` is visible only on raw `result._meta`, not in `r`. A compact parser for both outcomes:
@@ -825,7 +825,15 @@ successful restore the caller gets the full answer: for a structured inner
 answer, `StructuredContent` is the full decoded object, `content[0].text` is
 its same compact JSON, `isError` and `_meta` are kept, and the inner
 `_mcprig_truncated` is gone; a restored text-only answer (old or raw marker)
-stays text with `StructuredContent` nil. The outer `truncateResult` then cuts
+stays text with `StructuredContent` nil, except that a mixed text-fallback dump
+(a raw `mcp.CallToolResult` JSON beside already delivered non-text blocks) is
+restored as that typed result with its `StructuredContent` and attachments.
+Already delivered non-text blocks are preserved on every restore and annotation
+path: when a mixed structural cut or text fallback cannot fetch the inner dump,
+only the text marker is replaced — the inner `ref`/`?t=` token is removed and
+the annotation note added — while the attachment blocks stay for the outer
+scrub and size limit, and an accessible dump restores the attachment with the
+structure. The outer `truncateResult` then cuts
 the restored answer once with its own `maxBytes`, writes its own dump on its
 own host and names it in the marker — the final answer carries only the outer
 `_mcprig_truncated`, whose `ref` and `local_path` point at the outer dump. If
@@ -835,7 +843,8 @@ the answer is not replaced by a different type: a map `StructuredContent` with
 `полный ответ внутреннего набора недоступен: <причина>` — inside that object
 and `content[0].text` is re-serialized as its compact JSON (a non-map
 `StructuredContent` is never wrapped into a map); a text-only answer keeps its
-previous behaviour (old marker or raw suffix gains the note). Only
+previous behaviour (old marker or raw suffix gains the note), and already
+delivered non-text blocks stay beside the new text. Only
 the configured `headers` are sent — on the original request only, not replayed
 on redirect hops — so a nested HTTP set whose `/tool-out` needs an OAuth token
 cannot be restored — it degrades with that note too, as does a nested stdio set
@@ -1228,13 +1237,19 @@ deterministic branches:
   the full compact JSON. The root is never disguised by an invented wrapper
   object, and cut JSON text is never passed off as valid JSON. When a result to
   be cut this way also carries small non-text MCP blocks (image, resource and
-  so on), blocks whose encoded size fits the remaining `maxBytes` stay on the
-  wire after the JSON `content[0]` (and are counted by `non_text_blocks` in an
-  envelope); a larger block is dropped from the wire by the cap. The spill file
-  holds the full raw `mcp.CallToolResult` JSON (`content` and
-  `structuredContent`, attachments included), while `original_bytes` remains
-  the compact `structuredContent` size, not the raw dump size. Nested restore
-  recognises this raw mixed dump.
+  so on), those blocks share one `maxBytes` budget with `content[0]`: their
+  encoded size is reserved first, `content[0]` is cut to the remaining budget
+  (`maxBytes` minus the encoded blocks), and the blocks stay on the wire after
+  the JSON `content[0]` only when `content[0]` plus the encoded blocks fits
+  `maxBytes` (and are counted by `non_text_blocks` in an envelope). A block that
+  does not fit — or whose reservation leaves too little budget for a structural
+  skeleton or a minimal cut marker — is omitted from the wire and remains intact
+  only in the full raw dump. The spill file holds the full raw
+  `mcp.CallToolResult` JSON (`content` and `structuredContent`, attachments
+  included), while `original_bytes` remains the compact `structuredContent` size,
+  not the raw dump size. The shared budget applies to a plain structural cut, a
+  FastMCP wrapper and a mixed text-fallback cut. Nested restore recognises this
+  raw mixed dump.
 
 A structurally cut answer (`structuredContent` present) stays one valid JSON
 document. Only array lengths are shortened: each over-long
@@ -1259,8 +1274,8 @@ for stdio or a set without a URL; empty when a remote client has neither) and
 without the query, present only for a local client; a remote client gets no such
 field. `content[0]` is one `TextContent` carrying the compact `json.Marshal`
 of that same shortened `StructuredContent` — valid JSON identical to it, so
-Hermes and Code Mode see one truth — and non-text blocks from a mixed result may
-follow it when they fit `maxBytes` (above). `isError` and `_meta` of the original result
+Hermes and Code Mode see one truth — and non-text blocks from a mixed result
+follow it only within the shared `maxBytes` budget (above). `isError` and `_meta` of the original result
 are kept, and the original result is not mutated. The root key
 `_mcprig_truncated` is reserved for this metadata: an upstream value under the
 same key at the root is overwritten, while same-named keys nested inside the
@@ -1804,7 +1819,12 @@ description, MIME type and metadata; `AudioContent`/`ImageContent` MIME type
 and metadata; `ToolUseContent` ID, name and input; `ToolResultContent` ID,
 content, structured content and metadata recursively; `Meta` is walked
 recursively on every content and resource type. Binary data stays
-byte-for-byte as it was. The server's OAuth `clientSecret` and the access and
+byte-for-byte as it was. `ResourceLink` URI and embedded resource `URI` values
+use literal plus numeric-token masking at URI token boundaries (a numeric
+secret such as `1e21` written as `1e+21` in a URI segment is masked while
+non-secret URLs stay byte-for-byte), and `ResourceLink` name, title,
+description and MIME type and embedded resource MIME type use the JSON-aware
+text mask. The server's OAuth `clientSecret` and the access and
 refresh tokens stored for it are masked as well — every non-empty value
 regardless of length, together with up to four recent token generations and
 previous client secrets after a change, so a call started before a refresh or

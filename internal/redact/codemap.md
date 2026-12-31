@@ -48,6 +48,13 @@ only text is masked. Standard library, `internal/config` and MCP SDK types.
   per-token check. String/JSON paths mask nested values and preserve map keys
   and non-string scalars.
 
+- **R7 URI-aware masking (2026-12-31).** `maskURI` (`redact.go:464`) masks
+  `ResourceLink.URI` and `ResourceContents.URI` by literal and numeric-token
+  boundaries through `newMasker(secrets).scrubPlain(s)` (no JSON parse;
+  non-secret URLs byte-for-byte); `ResourceLink` `Name`/`Title`/`Description`/
+  `MIMEType` and `ResourceContents.MIMEType` use `maskText` (`:459`), binary
+  blobs untouched (`redact.go:108-115,214-219`). Tests: `p6_r7_test.go`.
+
 ## Flow
 
 `[secret inventory]` + text or decoded value → `String`/`Structured`/`SchemaValues`

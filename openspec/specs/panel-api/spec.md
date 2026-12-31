@@ -175,7 +175,10 @@ forgetting only the process generation it started with, so a delete never
 removes a new set with the same id. Each registry set MUST carry an in-memory
 instance generation (not serialized): a reload or STOP from an old snapshot
 MUST answer `404`. A new set MUST be published only after any directory left by
-a partial delete of the same id is removed under the set lock; a cleanup
+a partial delete of the same id is removed under the set lock; that cleanup
+MUST NOT hold the global registry lock (registry reads, reloads and key
+revocations of other sets MUST NOT wait for it), and the validated id and port
+MUST stay reserved with conflicts re-checked before publication; a cleanup
 failure MUST answer `409` and MUST NOT reuse the old directory or `oauth.json`.
 If the set directory cannot
 be removed, deletion MUST still remove the set from the registry and stop it,
@@ -199,6 +202,10 @@ data-directory paths stripped and the set's secrets masked.
 - **WHEN** a create reuses an id whose directory remained after a partial delete, with `oauth.json` in it
 - **THEN** the leftover directory is removed under the set lock before the record is published; if cleanup fails the answer is `409` and the old OAuth store is not inherited
 
+#### Scenario: Cleanup of one set does not block other sets
+- **WHEN** leftover cleanup for set A is in progress
+- **THEN** reading the registry, reloading or revoking keys of another set B completes without waiting, and a concurrent create sees A's id and port as reserved
+
 ### Requirement: Key issuance preserves earlier keys
 
 `POST /api/sets/<id>/keys` MUST return the only copy of the new token, MUST keep
@@ -219,7 +226,7 @@ the ninth. A running set MUST take the new key by reloading, not restarting.
 working. Revoking the last active key MUST stop the set and answer with
 `stopped: true` and `activeKeys: 0`. If the updated key list cannot be delivered
 or confirmed for a remaining key, the set MUST be stopped and report `stopped:
-true` with a scrubbed `reloadError`, so a revoked key never stays usable.
+true` with a scrubbed `reloadError`, so a revoked key never stays usable. A committed durability failure MUST still apply it, answering `200` with a scrubbed `durabilityError`.
 
 #### Scenario: Last key revocation stops the set
 - **WHEN** the only active key of a running set is revoked
@@ -228,6 +235,10 @@ true` with a scrubbed `reloadError`, so a revoked key never stays usable.
 #### Scenario: Unconfirmed key delivery stops the set
 - **WHEN** revoking one of several active keys cannot deliver or confirm the new key list to the running set
 - **THEN** the set is stopped so the revoked key no longer works, `stopped: true` and a scrubbed `reloadError` are returned
+
+#### Scenario: Committed durability warning still applies revocation
+- **WHEN** the registry rename succeeded but its directory fsync failed while a key is revoked
+- **THEN** the revocation still applies (delivery to a running set or stopping the last-key set), the `200` answer keeps the usual fields plus a scrubbed `durabilityError`, and a WARN is logged; a registry error before the commit fails the request and applies nothing
 
 ### Requirement: Reload without a restart
 
@@ -243,9 +254,12 @@ a reload of a running set MUST write `servers.json`, report
 `reason`; the new configuration MUST apply on the next start. A set deleted
 or recreated with a new instance before the reload acquires the set lock MUST
 answer `404` and MUST NOT recreate the set directory. `reloadBudget` MUST cover
-the set-lock wait, config write/`pruneLock` and the ack wait from one total deadline
+the registry lookup before the set lock and the fresh lookup under it, the
+set-lock wait, config write/`pruneLock` and the ack wait from one total deadline
 started at handler entry: the ack gets only the remaining share of that budget,
-not a fresh window. If no budget remains before the signal, no `SIGHUP` is sent
+not a fresh window. If a registry lock wait passes the operation deadline, the
+lookup MUST fail within the budget as a scrubbed `500` instead of blocking past
+it. If no budget remains before the signal, no `SIGHUP` is sent
 and the honest committed outcome is returned (`200`, `reloaded:false`,
 `restartNeeded:["process"]`, error naming the committed config and the
 exhausted budget) — the `committed_not_applied` contract is preserved; a lock
@@ -301,6 +315,10 @@ stays quiet).
 #### Scenario: Windows reload is restart-needed
 - **WHEN** a running set is reloaded on Windows, where SIGHUP is unavailable
 - **THEN** `servers.json` is written, the answer carries `reloaded: false` and `reason`, `restartNeeded` contains `process`, and the config applies on the next start
+
+#### Scenario: Registry lookup is bounded by reload budget
+- **WHEN** a registry write holds the registry lock past the reload operation deadline
+- **THEN** both the initial and the fresh registry lookup fail within `reloadBudget` as a scrubbed `500` instead of exceeding the budget
 
 ### Requirement: Server list semantics
 

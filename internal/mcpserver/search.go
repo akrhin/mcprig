@@ -1118,7 +1118,6 @@ func (m *Manager) warnVectorCache(op string, err error) {
 // publishVectors installs a computed catalog under the lock and reports whether
 // this fingerprint was still the one being warmed.
 func (m *Manager) publishVectors(fingerprint string, docs map[string][]float32) bool {
-	protected := m.warmWantValue()
 	c := &m.searchVecs
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -1129,12 +1128,16 @@ func (m *Manager) publishVectors(fingerprint string, docs map[string][]float32) 
 	c.docs, c.fingerprint = docs, fingerprint
 	c.reset()
 	c.errFP = ""
+	// Защищаемый отпечаток читается под c.mu: иначе снимок старого warmWant
+	// мог пережить публикацию нового итога и вытеснить его.
+	protected := m.warmWantValue()
 	c.recordOutcomeLocked(fingerprint, warmOutcome{ready: true}, protected)
 	return true
 }
 
-// warmWantValue — снимок ожидаемого отпечатка прогрева для защиты его итога
-// от вытеснения; warmMu берётся до c.mu, как и в refreshVectors.
+// warmWantValue — ожидаемый отпечаток прогрева для защиты его итога от
+// вытеснения. Вызывается под c.mu (порядок c.mu → warmMu), чтобы решение о
+// вытеснении и снимок защиты были атомарны.
 func (m *Manager) warmWantValue() string {
 	m.warmMu.Lock()
 	defer m.warmMu.Unlock()
@@ -1146,7 +1149,6 @@ func (m *Manager) warmWantValue() string {
 // the retry window — after it the layer tries again, with a doubled pause.
 // A timeout is not a broken endpoint: it does not open the pause.
 func (m *Manager) warmFailed(fingerprint string, err error) {
-	protected := m.warmWantValue()
 	c := &m.searchVecs
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -1154,6 +1156,9 @@ func (m *Manager) warmFailed(fingerprint string, err error) {
 		return
 	}
 	delete(c.warming, fingerprint)
+	// Защищаемый отпечаток читается под c.mu: снимок не должен пережить
+	// публикацию нового ожидаемого итога (см. publishVectors).
+	protected := m.warmWantValue()
 	// errFP помечает, что задачи больше нет: иначе refreshVectors навсегда
 	// оставался бы в warming. Таймаут не двигает retryAfter — пауза не
 	// открывается, и следующий поиск снова идёт в сеть.

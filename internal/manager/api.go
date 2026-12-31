@@ -1855,6 +1855,10 @@ func (m *Manager) apiSetsList(req *request) error {
 // захвата замка набора, чтобы детерминированно проверить сериализацию с DELETE.
 var setCreateBeforeLockHook func(id string)
 
+// setDirCleanupHook — шов теста: вызывается перед очисткой старого каталога
+// набора (уже вне глобального замка реестра, под per-set замком).
+var setDirCleanupHook func(id string)
+
 func (m *Manager) apiSetAdd(req *request) error {
 	body, err := readBody(req.r)
 	if err != nil {
@@ -1905,6 +1909,9 @@ func (m *Manager) apiSetAdd(req *request) error {
 		// Очистка каталога — только после полной проверки запроса и конфликтов
 		// порта: иначе невалидный CREATE стирал бы остатки частичного DELETE.
 		s, err := m.store.AddSetAfter(raw, func(s *registry.Set) error {
+			if hook := setDirCleanupHook; hook != nil {
+				hook(s.ID)
+			}
 			if err := removeSetDir(filepath.Join(m.rt.dataDir, "sets", s.ID)); err != nil {
 				return &setDirCleanupError{err: err}
 			}
@@ -2156,7 +2163,16 @@ func (m *Manager) apiSetReload(req *request) error {
 	// запись/pruneLock, reload.request и ack делят его остаток.
 	opDeadline := time.Now().Add(reloadBudget)
 	ctx := withReloadOpDeadline(req.r.Context(), opDeadline)
-	set := m.store.Set(id)
+	lookupCtx, cancelLookup := context.WithDeadline(req.r.Context(), opDeadline)
+	set, lookupErr := m.store.SetContext(lookupCtx, id)
+	cancelLookup()
+	if lookupErr != nil {
+		if err := req.r.Context().Err(); err != nil {
+			return err
+		}
+		m.log.Warn("reload набора не прочитал реестр за reloadBudget", "set", safelog.Value(id), "err", safelog.Value(lookupErr.Error()))
+		return serverError(m.scrubClientError(fmt.Errorf("не удалось применить перезагрузку набора %s: %w", id, lookupErr), nil))
+	}
 	if set == nil {
 		return notFound("набор " + id + " не найден")
 	}
@@ -2180,7 +2196,19 @@ func (m *Manager) apiSetReload(req *request) error {
 	}
 	// Снимок мог пережить DELETE: перечитываем набор под тем же замком, что и
 	// удаление, иначе reload остановленного набора воссоздал бы его каталог.
-	fresh := m.store.Set(id)
+	// Чтение тоже ограничено дедлайном операции: чужой писатель не должен
+	// держать запрос дольше бюджета.
+	freshCtx, cancelFresh := context.WithDeadline(req.r.Context(), opDeadline)
+	fresh, freshErr := m.store.SetContext(freshCtx, id)
+	cancelFresh()
+	if freshErr != nil {
+		l.Unlock()
+		if err := req.r.Context().Err(); err != nil {
+			return err
+		}
+		m.log.Warn("reload набора не перечитал реестр за reloadBudget", "set", safelog.Value(id), "err", safelog.Value(freshErr.Error()))
+		return serverError(m.scrubClientError(fmt.Errorf("не удалось применить перезагрузку набора %s: %w", id, freshErr), m.setSecrets(set)))
+	}
 	if fresh == nil || fresh.Instance != set.Instance {
 		l.Unlock()
 		return notFound("набор " + id + " не найден")
@@ -2774,7 +2802,7 @@ func (m *Manager) apiKeyRevoke(req *request) error {
 		return notFound("нет ключа " + keyID)
 	}
 	wasActive := key.RevokedAt == ""
-	remaining, err := m.store.RevokeKey(id, keyID)
+	remaining, durabilityErr, err := m.store.RevokeKeyWithWarning(id, keyID)
 	if err != nil {
 		return err
 	}
@@ -2784,6 +2812,12 @@ func (m *Manager) apiKeyRevoke(req *request) error {
 	set := m.store.Set(id)
 	if set == nil {
 		return notFound("набор " + id + " не найден")
+	}
+	var durabilityMsg string
+	if durabilityErr != nil {
+		durabilityMsg = m.scrubClientError(durabilityErr, m.setSecrets(set))
+		m.log.Warn("ключ отозван, но запись реестра на диск не подтверждена (durability)",
+			"set", safelog.Value(id), "key", safelog.Value(keyID), "err", safelog.Value(durabilityMsg))
 	}
 	stopped := false
 	view := m.setView(set)
@@ -2836,6 +2870,9 @@ func (m *Manager) apiKeyRevoke(req *request) error {
 	}
 	if reloadErr != "" {
 		resp["reloadError"] = reloadErr
+	}
+	if durabilityMsg != "" {
+		resp["durabilityError"] = durabilityMsg
 	}
 	writeJSON(req.w, http.StatusOK, resp)
 	return nil
