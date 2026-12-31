@@ -707,10 +707,17 @@ func TestP6R11KeyRevokeDurabilityUsesSnapshotInventory(t *testing.T) {
 			second := issueExtraKey(t, e, id)
 			p6R11PrepareInventory(t, e, varName, complete)
 			p6R10AttachBao(e.m.sec, stub.url)
+			// Явный отказ durability только на первой записи (отзыв ключа);
+			// последующий Stop на Windows пишет lastState и должен пройти.
+			durabilityInjected := false
 			restore := registry.SetWriteAtomicForTest(func(path string, body []byte) error {
 				if err := atomicfile.WriteNoSync(path, body); err != nil {
 					return err
 				}
+				if durabilityInjected || strings.HasSuffix(path, ".bak") {
+					return nil
+				}
+				durabilityInjected = true
 				return &atomicfile.CommittedError{Err: errors.New("durability " + secret)}
 			})
 			t.Cleanup(restore)
