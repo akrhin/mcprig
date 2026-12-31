@@ -122,6 +122,16 @@ skipped with a reason, and its neighbours MUST still be served.
 - **WHEN** a resource URI carries `../outside`
 - **THEN** the skill is refused
 
+#### Scenario: An oversized document is refused before resources
+
+- **WHEN** a skill editor save has a `SKILL.md` over 16 MiB with no resources
+- **THEN** the save is refused before decoding any resource
+
+#### Scenario: A file-directory conflict is refused before writing
+
+- **WHEN** a save replaces resource `a` with `a/b` under an existing file, or a directory with a file
+- **THEN** the save answers `409` before any write and the existing files stay intact
+
 ### Requirement: Sources
 
 A set SHALL take skills from four sources: the embedded tree compiled into the

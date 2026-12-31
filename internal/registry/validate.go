@@ -434,6 +434,9 @@ func (s *Store) buildSet(cur *Set, in map[string]json.RawMessage) (*Set, error) 
 		if !safepath.Name(out.ID) {
 			return nil, invalidf("имя набора: строчные латинские буквы, цифры, дефис и подчёркивание")
 		}
+		if out.ID == "all" {
+			return nil, invalidf("имя набора all зарезервировано: в статистике all означает все наборы")
+		}
 	}
 
 	if name, err := optionalString(in, "name"); err != nil {
@@ -510,6 +513,9 @@ func (s *Store) buildSet(cur *Set, in map[string]json.RawMessage) (*Set, error) 
 		if other.ID != out.ID && other.Port == out.Port {
 			return nil, busyErr{fmt.Sprintf("порт %d занят набором %s", out.Port, other.ID)}
 		}
+	}
+	if s.pendingPorts[out.Port] {
+		return nil, busyErr{fmt.Sprintf("порт %d занят другим созданием", out.Port)}
 	}
 	// Порт из тела при правке: незанятый в реестре ещё не значит свободный в
 	// системе, иначе рестарт набора упадёт уже после записи.

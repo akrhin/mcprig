@@ -100,7 +100,7 @@ func TestPhase2AuthorizeRejectsBadSetID(t *testing.T) {
 	srv := &config.Server{Name: "remote", Transport: config.TransportHTTP, URL: "https://mcp.example/mcp", Enabled: true}
 	key := authKey("../escape", srv.Name)
 	e.m.setFlow(key, authFlow{State: "pending"})
-	e.m.authorize("../escape", srv, "http://127.0.0.1:1234/oauth/callback")
+	e.m.authorize("../escape", srv)
 	view := e.m.flowView(key)
 	if view.State != "error" || !strings.Contains(view.Message, "вне шаблона") {
 		t.Fatalf("authorize с обходом пути: %+v, ждали error с причиной safepath", view)
@@ -198,7 +198,7 @@ func TestPhase2AuthorizeCloseErrorLogged(t *testing.T) {
 	defer func() { authorizeConnect = prev }()
 
 	srv := &config.Server{Name: "remote\nFAKE", Transport: config.TransportHTTP, URL: "https://mcp.example/mcp", Enabled: true}
-	e.m.authorize("s1", srv, "http://127.0.0.1:1234/oauth/callback")
+	e.m.authorize("s1", srv)
 	got := buf.String()
 	if !strings.Contains(got, "level=WARN") || !strings.Contains(got, "закрытие сессии OAuth-проверки не удалось") ||
 		!strings.Contains(got, "oauth close boomFAKE") || !strings.Contains(got, "remoteFAKE") ||

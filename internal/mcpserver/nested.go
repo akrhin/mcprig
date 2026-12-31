@@ -34,8 +34,6 @@ const (
 	// nestedErrorTTL короче: сломанный набор может починиться, и ошибка не
 	// должна залипать на весь срок снимка.
 	nestedErrorTTL = 15 * time.Second
-	// nestedInventoryTimeout — чтобы list_servers не ждал чужих проб.
-	nestedInventoryTimeout = 3 * time.Second
 	// nestedInventoryProbeSlack добавляется к healthconst.Timeout, пока идёт
 	// probe:true: внешняя накладка на вызов не должна срезать внутреннюю пробу.
 	nestedInventoryProbeSlack = 5 * time.Second
@@ -46,6 +44,10 @@ const (
 	nestedMaxServers = 8
 	nestedMaxDocs    = 2000
 )
+
+// nestedInventoryTimeout — чтобы list_servers не ждал чужих проб. Переменная,
+// а не константа: тест может сузить бюджет, не ослабляя умолчание.
+var nestedInventoryTimeout = 3 * time.Second
 
 // metaToolNames — инструменты самого набора: в индекс вложенного каталога они
 // не идут, снаружи уже есть свои (регистрация — manager.go и resources.go).
@@ -335,21 +337,21 @@ func (m *Manager) nestedServers(ctx context.Context, e *entry, probe bool) ([]ne
 		return nil, fmt.Errorf("%s: %w", e.server().Name, errNotSet)
 	}
 	if err != nil {
-		if !probe {
+		if !probe && !callerAborted(ctx, err) {
 			e.storeNestedError(err.Error())
 		}
 		return nil, err
 	}
 	if !supports {
 		err := errors.New("вложенный набор старой версии: обновите его для навигации")
-		if !probe {
+		if !probe && !callerAborted(ctx, err) {
 			e.storeNestedError(err.Error())
 		}
 		return nil, err
 	}
 	res, err := m.nestedRead(ctx, e, "list_servers", map[string]any{"probe": probe}, nestedInventoryBudget(probe))
 	if err != nil {
-		if !probe {
+		if !probe && !callerAborted(ctx, err) {
 			e.storeNestedError(err.Error())
 		}
 		return nil, err
@@ -358,7 +360,7 @@ func (m *Manager) nestedServers(ctx context.Context, e *entry, probe bool) ([]ne
 		Servers []nestedServer `json:"servers"`
 	}
 	if err := nestedJSON(res, &out); err != nil {
-		if !probe {
+		if !probe && !callerAborted(ctx, err) {
 			e.storeNestedError(err.Error())
 		}
 		return nil, err
@@ -368,6 +370,23 @@ func (m *Manager) nestedServers(ctx context.Context, e *entry, probe bool) ([]ne
 		e.storeNestedServers(out.Servers)
 	}
 	return out.Servers, nil
+}
+
+// callerAborted сообщает, что вызов оборвал сам вызывающий (отмена или его
+// истёкший дедлайн): это не исход вложенного набора, и кэшировать такую
+// ошибку на 15 s нельзя. Таймер отвязанного вызова может сработать раньше,
+// чем родительский ctx.Err() станет DeadlineExceeded, поэтому смотрим и на
+// прошедший дедлайн вызывающего. Собственный таймаут инвентаря
+// (nestedInventoryTimeout) без дедлайна вызывающего — ошибка набора и
+// кэшируется на 15 s, как обещает контракт.
+func callerAborted(ctx context.Context, err error) bool {
+	if ctx.Err() != nil {
+		return true
+	}
+	if deadline, ok := ctx.Deadline(); ok && !time.Now().Before(deadline) {
+		return true
+	}
+	return errors.Is(err, context.Canceled)
 }
 
 // nestedProbeSupported смотрит объявленную схему list_servers: свойство probe
@@ -750,9 +769,12 @@ func (m *Manager) restoreNestedAnswer(ctx context.Context, e *entry, res *mcp.Ca
 		return res
 	}
 	if ref, ok := nestedStructuredRef(res); ok {
-		full, err := m.readNestedDump(ctx, e, ref)
+		full, kind, err := m.readNestedDumpKind(ctx, e, ref)
 		if err != nil {
 			return annotateNestedCut(res, "", err)
+		}
+		if rawRes, ok := nestedRawDump(kind, full); ok {
+			return withoutToolOutMeta(rawRes)
 		}
 		value, err := decodeNestedStructuredDump(full)
 		if err != nil {
@@ -764,34 +786,84 @@ func (m *Manager) restoreNestedAnswer(ctx context.Context, e *entry, res *mcp.Ca
 		}
 		return out
 	}
-	if len(res.Content) != 1 {
-		return res
+	var text *mcp.TextContent
+	for _, item := range res.Content {
+		if t, ok := item.(*mcp.TextContent); ok && nestedCutRef(t.Text) != "" {
+			text = t
+			break
+		}
 	}
-	text, ok := res.Content[0].(*mcp.TextContent)
-	if !ok {
+	if text == nil {
 		return res
 	}
 	ref := nestedCutRef(text.Text)
-	if ref == "" {
-		return res
-	}
-	full, err := m.readNestedDump(ctx, e, ref)
+	full, kind, err := m.readNestedDumpKind(ctx, e, ref)
 	if err != nil {
 		if res.StructuredContent != nil {
 			// Ветка C: структура цела и не является маркером; подменять её
 			// текстом нельзя, поэтому пометка дописывается только к Content.
-			// Токен внутренней выгрузки в тексте не оставляем.
+			// Токен внутренней выгрузки в тексте не оставляем; полученные
+			// нетекстовые блоки остаются клиенту.
 			cp := *res
 			note := "полный ответ внутреннего набора недоступен: " + err.Error() +
 				"; токен выгрузки убран, путь или маркер могут остаться"
-			cp.Content = []mcp.Content{&mcp.TextContent{Text: stripNestedSpillToken(text.Text) + "\n[" + note + "]"}}
+			content := []mcp.Content{&mcp.TextContent{Text: stripNestedSpillToken(text.Text) + "\n[" + note + "]"}}
+			content = append(content, nonTextContent(res.Content)...)
+			cp.Content = content
 			return &cp
 		}
 		return annotateNestedCut(res, text.Text, err)
 	}
+	if rawRes, ok := nestedRawTextDump(kind, full); ok {
+		return withoutToolOutMeta(rawRes)
+	}
 	cp := *res
-	cp.Content = []mcp.Content{&mcp.TextContent{Text: full}}
+	content := []mcp.Content{&mcp.TextContent{Text: full}}
+	content = append(content, nonTextContent(res.Content)...)
+	cp.Content = content
 	return &cp
+}
+
+// nestedRawTextDump recognizes a text-fallback cut whose dump holds the full
+// raw CallToolResult JSON. The kind comes from the spill's service metadata
+// (sidecar .raw or HTTP header), never from the payload: an ordinary text
+// answer containing a marker-looking JSON object stays a text answer.
+func nestedRawTextDump(kind, full string) (*mcp.CallToolResult, bool) {
+	if kind != toolout.RawDumpKind {
+		return nil, false
+	}
+	dumped, ok := decodeNestedRawDump(full)
+	if !ok || len(nonTextContent(dumped.Content)) == 0 {
+		return nil, false
+	}
+	return dumped, true
+}
+
+// nestedRawDump recognizes a mixed structural cut whose dump holds the full
+// raw CallToolResult JSON instead of the compact structuredContent. Only the
+// service-side dump kind decides this, not the body or its original_bytes.
+func nestedRawDump(kind, full string) (*mcp.CallToolResult, bool) {
+	if kind != toolout.RawDumpKind {
+		return nil, false
+	}
+	return decodeNestedRawDump(full)
+}
+
+func decodeNestedRawDump(full string) (*mcp.CallToolResult, bool) {
+	dec := json.NewDecoder(strings.NewReader(full))
+	dec.UseNumber()
+	var dumped mcp.CallToolResult
+	if err := dec.Decode(&dumped); err != nil {
+		return nil, false
+	}
+	var trailing any
+	if err := dec.Decode(&trailing); err != io.EOF {
+		return nil, false
+	}
+	if dumped.StructuredContent == nil || len(dumped.Content) == 0 {
+		return nil, false
+	}
+	return &dumped, true
 }
 
 // nestedStructuredRef ищет ссылку нового structured-маркера только в
@@ -883,9 +955,11 @@ func replaceStructuredResult(res *mcp.CallToolResult, value any) (*mcp.CallToolR
 	if err != nil {
 		return nil, err
 	}
+	content := []mcp.Content{&mcp.TextContent{Text: string(raw)}}
+	content = append(content, nonTextContent(res.Content)...)
 	return &mcp.CallToolResult{
 		IsError:           res.IsError,
-		Content:           []mcp.Content{&mcp.TextContent{Text: string(raw)}},
+		Content:           content,
 		StructuredContent: value,
 		Meta:              res.Meta,
 	}, nil
@@ -941,22 +1015,27 @@ func refAfterFullAnswer(s string) string {
 // 16 hex. Хост маркера не доверенный, GET всё равно идёт по адресу из
 // конфига (fetchNestedDump).
 func (m *Manager) readNestedDump(ctx context.Context, e *entry, ref string) (string, error) {
+	full, _, err := m.readNestedDumpKind(ctx, e, ref)
+	return full, err
+}
+
+func (m *Manager) readNestedDumpKind(ctx context.Context, e *entry, ref string) (string, string, error) {
 	if rest, ok := strings.CutPrefix(ref, "/tool-out/"); ok {
 		name, token, _ := strings.Cut(rest, "?")
-		return m.fetchNestedDump(ctx, e, dumpFromPath(name), dumpToken(token))
+		return m.fetchNestedDumpKind(ctx, e, dumpFromPath(name), dumpToken(token))
 	}
 	if u, err := url.Parse(ref); err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" {
 		rest, ok := strings.CutPrefix(u.Path, "/tool-out/")
 		if !ok {
-			return "", errors.New("маркер не называет выгрузку набора")
+			return "", "", errors.New("маркер не называет выгрузку набора")
 		}
-		return m.fetchNestedDump(ctx, e, dumpFromPath(rest), u.Query().Get("t"))
+		return m.fetchNestedDumpKind(ctx, e, dumpFromPath(rest), u.Query().Get("t"))
 	}
 	if e.server().Transport != config.TransportStdio {
-		return "", errors.New("маркер называет локальную выгрузку, но внутренний набор не stdio")
+		return "", "", errors.New("маркер называет локальную выгрузку, но внутренний набор не stdio")
 	}
 	path, query, _ := strings.Cut(ref, "?")
-	return readLocalNestedDump(path, dumpToken(query))
+	return readLocalNestedDumpKind(path, dumpToken(query))
 }
 
 // dumpFromPath — имя выгрузки из хвоста пути /tool-out/: последний сегмент,
@@ -985,17 +1064,17 @@ func dumpToken(query string) string {
 	return q.Get("t")
 }
 
-// readLocalNestedDump читает выгрузку stdio-набора. Имя проверяется по форме
-// createToolOut, путь — прямой ребёнок доверенного tool-out (своего или
-// глобального DefaultStateDir), владелец — по .owner: одна строка "<fp> <token>".
-// У stdio ключа нет, поэтому первым полем обязан быть AnonymousOwner, а второе
-// поле обязано совпасть с непустым ?t=<token> маркера (constant-time). Пустая
-// строка и любой другой отпечаток — отказ: иначе крафченый маркер вытянул бы
-// чужой файл.
-func readLocalNestedDump(path, token string) (string, error) {
+// readLocalNestedDumpKind читает выгрузку stdio-набора и её тип из sidecar
+// .raw. Имя проверяется по форме createToolOut, путь — прямой ребёнок
+// доверенного tool-out (своего или глобального DefaultStateDir), владелец — по
+// .owner: одна строка "<fp> <token>". У stdio ключа нет, поэтому первым полем
+// обязан быть AnonymousOwner, а второе поле обязано совпасть с непустым
+// ?t=<token> маркера (constant-time). Пустая строка и любой другой отпечаток —
+// отказ: иначе крафченый маркер вытянул бы чужой файл.
+func readLocalNestedDumpKind(path, token string) (string, string, error) {
 	base := filepath.Base(path)
 	if !strings.HasSuffix(base, ".txt") || !isDumpName(strings.TrimSuffix(base, ".txt")) {
-		return "", errors.New("маркер не называет выгрузку набора")
+		return "", "", errors.New("маркер не называет выгрузку набора")
 	}
 	// Путь маркера — прямой ребёнок доверенного tool-out: своего каталога
 	// процесса или глобального каталога состояния. Второй нужен панельному
@@ -1004,7 +1083,7 @@ func readLocalNestedDump(path, token string) (string, error) {
 	// симлинк) отвергается до открытия.
 	fileAbs, err := filepath.Abs(path)
 	if err != nil {
-		return "", errors.New("маркер не называет выгрузку набора")
+		return "", "", errors.New("маркер не называет выгрузку набора")
 	}
 	var rootAbs string
 	for _, candidate := range []string{toolOutDir(), toolout.Dir(platform.DefaultStateDir())} {
@@ -1015,50 +1094,56 @@ func readLocalNestedDump(path, token string) (string, error) {
 		}
 	}
 	if rootAbs == "" {
-		return "", errors.New("маркер не называет выгрузку набора")
+		return "", "", errors.New("маркер не называет выгрузку набора")
 	}
 	rootReal, err := toolout.TrustedDir(rootAbs)
 	if err != nil {
-		return "", errors.New("выгрузка внутреннего набора не найдена")
+		return "", "", errors.New("выгрузка внутреннего набора не найдена")
 	}
 	root, err := os.OpenRoot(rootReal)
 	if err != nil {
-		return "", errors.New("выгрузка внутреннего набора не найдена")
+		return "", "", errors.New("выгрузка внутреннего набора не найдена")
 	}
 	defer func() { _ = root.Close() }()
 	fi, err := root.Lstat(base)
 	if err != nil || !fi.Mode().IsRegular() {
-		return "", errors.New("выгрузка внутреннего набора не найдена")
+		return "", "", errors.New("выгрузка внутреннего набора не найдена")
 	}
 	owner, err := root.ReadFile(strings.TrimSuffix(base, ".txt") + ".owner")
 	if err != nil {
-		return "", errors.New("выгрузка внутреннего набора не найдена")
+		return "", "", errors.New("выгрузка внутреннего набора не найдена")
 	}
 	fields := strings.Fields(string(owner))
 	if len(fields) == 0 {
-		return "", errors.New("выгрузка внутреннего набора не найдена")
+		return "", "", errors.New("выгрузка внутреннего набора не найдена")
 	}
 	if subtle.ConstantTimeCompare([]byte(fields[0]), []byte(toolout.AnonymousOwner)) != 1 {
-		return "", errors.New("выгрузка принадлежит другому ключу")
+		return "", "", errors.New("выгрузка принадлежит другому ключу")
 	}
 	// Токен обязателен всегда и сверяется постоянно-временным сравнением:
 	// маркер без ?t= не отключает проверку владельца выгрузки.
 	if token == "" || len(fields) < 2 || fields[1] == "" || subtle.ConstantTimeCompare([]byte(token), []byte(fields[1])) != 1 {
-		return "", errors.New("токен выгрузки не совпадает")
+		return "", "", errors.New("токен выгрузки не совпадает")
 	}
 	f, err := root.Open(base)
 	if err != nil {
-		return "", errors.New("выгрузка внутреннего набора не найдена")
+		return "", "", errors.New("выгрузка внутреннего набора не найдена")
 	}
 	defer func() { _ = f.Close() }()
 	data, err := io.ReadAll(io.LimitReader(f, nestedRestoreMaxBytes+1))
 	if err != nil {
-		return "", fmt.Errorf("чтение выгрузки: %w", err)
+		return "", "", fmt.Errorf("чтение выгрузки: %w", err)
 	}
 	if len(data) > nestedRestoreMaxBytes {
-		return "", fmt.Errorf("полный ответ больше %d МиБ", nestedRestoreMaxBytes>>20)
+		return "", "", fmt.Errorf("полный ответ больше %d МиБ", nestedRestoreMaxBytes>>20)
 	}
-	return string(data), nil
+	var kind string
+	if kf, err := root.Lstat(strings.TrimSuffix(base, ".txt") + ".raw"); err == nil && kf.Mode().IsRegular() {
+		if raw, err := root.ReadFile(strings.TrimSuffix(base, ".txt") + ".raw"); err == nil && strings.TrimSpace(string(raw)) == toolout.RawDumpKind {
+			kind = toolout.RawDumpKind
+		}
+	}
+	return string(data), kind, nil
 }
 
 // fetchNestedDump забирает /tool-out у HTTP-набора по тому же адресу, что в
@@ -1067,16 +1152,21 @@ func readLocalNestedDump(path, token string) (string, error) {
 // выгрузки; токен самой выгрузки едет в ?t=. OAuth-токен здесь недоступен —
 // тогда честная деградация.
 func (m *Manager) fetchNestedDump(ctx context.Context, e *entry, name, token string) (string, error) {
+	full, _, err := m.fetchNestedDumpKind(ctx, e, name, token)
+	return full, err
+}
+
+func (m *Manager) fetchNestedDumpKind(ctx context.Context, e *entry, name, token string) (string, string, error) {
 	if !isDumpName(name) {
-		return "", errors.New("маркер не называет выгрузку набора")
+		return "", "", errors.New("маркер не называет выгрузку набора")
 	}
 	srv := e.server()
 	if srv.Transport != config.TransportHTTP || srv.URL == "" {
-		return "", errors.New("маркер называет /tool-out, но внутренний набор не HTTP")
+		return "", "", errors.New("маркер называет /tool-out, но внутренний набор не HTTP")
 	}
 	u, err := url.Parse(srv.URL)
 	if err != nil {
-		return "", fmt.Errorf("url внутреннего набора: %w", err)
+		return "", "", fmt.Errorf("url внутреннего набора: %w", err)
 	}
 	redacted := u.Scheme + "://" + u.Host + "/tool-out/" + name
 	target := redacted
@@ -1085,7 +1175,7 @@ func (m *Manager) fetchNestedDump(ctx context.Context, e *entry, name, token str
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	var transport http.RoundTripper
 	if len(srv.Headers) > 0 {
@@ -1109,20 +1199,24 @@ func (m *Manager) fetchNestedDump(ctx context.Context, e *entry, name, token str
 				msg = strings.ReplaceAll(msg, v, "***")
 			}
 		}
-		return "", fmt.Errorf("GET /tool-out: %s", msg)
+		return "", "", fmt.Errorf("GET /tool-out: %s", msg)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("GET /tool-out: %s", resp.Status)
+		return "", "", fmt.Errorf("GET /tool-out: %s", resp.Status)
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, nestedRestoreMaxBytes+1))
 	if err != nil {
-		return "", fmt.Errorf("чтение /tool-out: %w", err)
+		return "", "", fmt.Errorf("чтение /tool-out: %w", err)
 	}
 	if len(data) > nestedRestoreMaxBytes {
-		return "", fmt.Errorf("полный ответ больше %d МиБ", nestedRestoreMaxBytes>>20)
+		return "", "", fmt.Errorf("полный ответ больше %d МиБ", nestedRestoreMaxBytes>>20)
 	}
-	return string(data), nil
+	kind := resp.Header.Get(toolout.DumpKindHeader)
+	if kind != toolout.RawDumpKind {
+		kind = ""
+	}
+	return string(data), kind, nil
 }
 
 // firstHopHeaders adds configured server headers to the original request only:
@@ -1245,9 +1339,11 @@ func annotateStructuredCut(res *mcp.CallToolResult, note string) (*mcp.CallToolR
 	if err != nil {
 		return nil, false
 	}
+	content := []mcp.Content{&mcp.TextContent{Text: string(raw)}}
+	content = append(content, nonTextContent(res.Content)...)
 	return &mcp.CallToolResult{
 		IsError:           res.IsError,
-		Content:           []mcp.Content{&mcp.TextContent{Text: string(raw)}},
+		Content:           content,
 		StructuredContent: root,
 		Meta:              res.Meta,
 	}, true
@@ -1261,11 +1357,14 @@ func cloneShallowMap(m map[string]any) map[string]any {
 	return out
 }
 
-// replaceResultText подменяет content, сохраняя IsError и Meta ответа.
+// replaceResultText подменяет текстовый блок, сохраняя IsError, Meta и
+// уже доставленные нетекстовые блоки ответа.
 func replaceResultText(res *mcp.CallToolResult, text string) *mcp.CallToolResult {
+	content := []mcp.Content{&mcp.TextContent{Text: text}}
+	content = append(content, nonTextContent(res.Content)...)
 	return &mcp.CallToolResult{
 		IsError: res.IsError,
-		Content: []mcp.Content{&mcp.TextContent{Text: text}},
+		Content: content,
 		Meta:    res.Meta,
 	}
 }

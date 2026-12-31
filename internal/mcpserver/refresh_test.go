@@ -18,7 +18,9 @@ func TestRefreshCatalogsThrottled(t *testing.T) {
 	e := m.find("alpha")
 	ctx := context.Background()
 
-	m.storeTools(e, []*mcp.Tool{{Name: "echo"}})
+	if err := m.storeTools(context.Background(), e, []*mcp.Tool{{Name: "echo"}}); err != nil {
+		t.Fatalf("storeTools: %v", err)
+	}
 	if deferred := m.refreshCatalogs(ctx, true, []string{"alpha"}); len(deferred) != 0 {
 		t.Fatalf("первый refresh отложен: %v", deferred)
 	}
@@ -26,7 +28,9 @@ func TestRefreshCatalogsThrottled(t *testing.T) {
 		t.Fatal("refresh не сбросил кэш")
 	}
 
-	m.storeTools(e, []*mcp.Tool{{Name: "echo"}})
+	if err := m.storeTools(context.Background(), e, []*mcp.Tool{{Name: "echo"}}); err != nil {
+		t.Fatalf("storeTools: %v", err)
+	}
 	if deferred := m.refreshCatalogs(ctx, true, []string{"alpha"}); len(deferred) != 1 || deferred[0] != "alpha" {
 		t.Fatalf("второй refresh не отложен: %v", deferred)
 	}

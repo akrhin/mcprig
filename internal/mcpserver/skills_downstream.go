@@ -194,17 +194,9 @@ func (p *skillProblems) sort() {
 	sort.Strings(p.Undeclared)
 }
 
-// skillsList is the skills/list answer: one URI-ordered page of the own
-// snapshot plus every downstream skill under its server's segment. The order
-// and cursor are the same as the own-only path; problems travel in _meta on
-// every page.
-func (m *Manager) skillsList(ctx context.Context, own []skillEntry, cursor string) (*skills.ListSkillsResult, error) {
-	res, _, err := m.skillsListObserved(ctx, own, cursor)
-	return res, err
-}
-
-// skillsListObserved is skillsList plus the snapshot observation the handler
-// uses to refresh the downstream signature without walking the trees again.
+// skillsListObserved is the skills/list answer plus the snapshot observation
+// the handler uses to refresh the downstream signature without walking the
+// trees again.
 func (m *Manager) skillsListObserved(ctx context.Context, own []skillEntry, cursor string) (*skills.ListSkillsResult, downstreamObservation, error) {
 	ctx, cancel := m.callCtx(ctx)
 	defer cancel()
@@ -250,13 +242,8 @@ type downstreamObservation struct {
 	complete bool
 }
 
-// collectDownstreamSkills lists every server that exposes skills, one goroutine
-// per server bounded by the same limit as collect.
-func (m *Manager) collectDownstreamSkills(ctx context.Context) ([]skillEntry, *skillProblems) {
-	entries, problems, _ := m.collectDownstreamSkillsObserved(ctx)
-	return entries, problems
-}
-
+// collectDownstreamSkillsObserved lists every server that exposes skills, one
+// goroutine per server bounded by the same limit as collect.
 func (m *Manager) collectDownstreamSkillsObserved(ctx context.Context) ([]skillEntry, *skillProblems, downstreamObservation) {
 	var (
 		mu       sync.Mutex
@@ -991,7 +978,7 @@ func (m *Manager) skillsFromDir(ctx context.Context, srv *config.Server, secrets
 	// Карантин — после проверок и дедупликации, одним проходом по серверу:
 	// отказанный скилл уходит в отчёт, а не в список.
 	if len(kept) > 0 {
-		verdicts := m.skillQuarantine(srv.Name, kept)
+		verdicts := m.skillQuarantine(ctx, srv.Name, kept)
 		allowed := out.entries[:0]
 		for i, man := range kept {
 			v := verdicts[toollock.Key(srv.Name, man.Frontmatter.Name())]
@@ -1124,7 +1111,7 @@ func (m *Manager) skillsOf(ctx context.Context, e *entry) downstreamSkillList {
 		// в одном порядке. Вердикт в этой же сессии: одобренное сразу пишется
 		// копией, без второго dial.
 		if len(kept) > 0 {
-			verdicts := m.skillQuarantine(srv.Name, kept)
+			verdicts := m.skillQuarantine(ctx, srv.Name, kept)
 			allowed := out.entries[:0]
 			for i, man := range kept {
 				v := verdicts[toollock.Key(srv.Name, man.Frontmatter.Name())]
@@ -1220,7 +1207,7 @@ func (m *Manager) downstreamSkillGet(ctx context.Context, ref skillURI, uri stri
 		}
 		// Карантин до выдачи: изменившийся манифест не отдаётся даже на get,
 		// но последняя одобренная копия остаётся.
-		if v := m.skillQuarantine(srv.Name, []downstream.SkillManifest{man})[toollock.Key(srv.Name, ref.name)]; !v.allowed {
+		if v := m.skillQuarantine(ctx, srv.Name, []downstream.SkillManifest{man})[toollock.Key(srv.Name, ref.name)]; !v.allowed {
 			copy, reason, ok := m.approvedCopy(srv.Name, ref.name, explicit)
 			if ok {
 				return &skills.GetSkillResult{
@@ -1296,7 +1283,7 @@ func (m *Manager) liveSkillGet(ctx context.Context, e *entry, ref skillURI, expl
 			return fmt.Errorf("скилл %q не найден у сервера %s: %w", ref.name, srv.Name, errSkillNotUpstream)
 		}
 		// Карантин до выдачи: изменившийся манифест не отдаётся даже на get.
-		if v := m.skillQuarantine(srv.Name, []downstream.SkillManifest{*man})[toollock.Key(srv.Name, ref.name)]; !v.allowed {
+		if v := m.skillQuarantine(ctx, srv.Name, []downstream.SkillManifest{*man})[toollock.Key(srv.Name, ref.name)]; !v.allowed {
 			return errors.New(v.reason)
 		}
 		entry, err := namespaceSkill(srv.Name, *man)
@@ -1485,7 +1472,7 @@ func (m *Manager) diskSkillRead(ctx context.Context, srv *config.Server, ref ski
 	}
 	// Изменившийся манифест не отдаёт ни файла, ни его digest: последняя
 	// одобренная копия — единственный допустимый ответ.
-	if v := m.skillQuarantine(srv.Name, []downstream.SkillManifest{man})[toollock.Key(srv.Name, ref.name)]; !v.allowed {
+	if v := m.skillQuarantine(ctx, srv.Name, []downstream.SkillManifest{man})[toollock.Key(srv.Name, ref.name)]; !v.allowed {
 		res, copyErr := m.readSkillCopy(ref, req.URI, secrets, explicit)
 		if copyErr == nil {
 			return res, nil
@@ -1570,7 +1557,7 @@ func (m *Manager) liveSkillRead(ctx context.Context, e *entry, ref skillURI, req
 		}
 		// Карантин до чтения байтов: изменившийся манифест не отдаёт ни файла,
 		// ни его digest — ресурс не читается вовсе.
-		if v := m.skillQuarantine(srv.Name, []downstream.SkillManifest{*man})[toollock.Key(srv.Name, ref.name)]; !v.allowed {
+		if v := m.skillQuarantine(ctx, srv.Name, []downstream.SkillManifest{*man})[toollock.Key(srv.Name, ref.name)]; !v.allowed {
 			return errors.New(v.reason)
 		}
 		entry, err := namespaceSkill(srv.Name, *man)

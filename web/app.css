@@ -273,6 +273,7 @@ html.rail-compact .rail-add { justify-content: center; padding: 9px 0; }
   padding: 3px 10px 3px 3px; border: 1px solid var(--line); border-radius: var(--r-pill);
   background: var(--surface); color: var(--text-dim); font-size: var(--fs-2);
 }
+.who-out { flex: none; }
 .who-initial {
   display: grid; place-items: center; width: 22px; height: 22px;
   border-radius: 50%; background: var(--accent-soft); color: var(--accent);
@@ -953,16 +954,17 @@ body.rail-open .scrim { opacity: 1; pointer-events: auto; }
   .content { padding: var(--sp-4) var(--sp-3) var(--sp-6); }
   .topbar { padding: 0 var(--sp-3); gap: var(--sp-2); }
   /* адрес целиком не влезает, но один значок читается как случайный тёмный
-     квадрат: оставляем подпись. Место под неё освобождает корень крошек —
-     «mcprig» и так в заголовке окна и в рейле. */
+     квадрат: оставляем подпись. Место под неё освобождает breadcrumb: имя
+     страницы дублирует h1, а с кнопкой выхода топбару и так тесно. */
   .endpoint { max-width: 132px; padding: 5px 8px; }
   .endpoint-url { display: none; }
   /* отклик «скопировано» короче подписи, и без этого кнопка ужималась на
      глазах: держим ширину подписи на узком экране */
   #copy { min-width: 74px; justify-content: center; }
-  .crumb-root, .crumbs .crumb-sep { display: none; }
+  .crumbs { display: none; }
   /* на телефоне чип пользователя — только имя без действия; он и вылезал за край */
   .who { display: none; }
+  .who-out { padding-inline: 8px; }
 
   .set-head-row { gap: var(--sp-2); }
   .set-title { font-size: var(--fs-6); }

@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"strings"
+	"time"
 )
 
 // MaxActiveKeys — сколько действующих ключей держит один набор. Потолок
@@ -35,6 +36,16 @@ func activeTokens(keys []Key) []string {
 
 // ActiveTokens is activeTokens for callers outside the package.
 func ActiveTokens(keys []Key) []string { return activeTokens(keys) }
+
+// CanonicalKeys returns the set's keys as registry.Open sees them after
+// normalization, without writing the registry: malformed and duplicate keys are
+// dropped, and a set with no keys inherits the legacy token field.
+func CanonicalKeys(set *Set) []Key {
+	if set == nil {
+		return nil
+	}
+	return normalizeKeys(set.Keys, set.Token, time.Now().UTC().Format(time.RFC3339))
+}
 
 func activeKeyCount(keys []Key) int {
 	n := 0

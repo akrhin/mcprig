@@ -200,8 +200,9 @@ func TestEnvelopeDataParsesJSONArrays(t *testing.T) {
 		}
 	}
 
-	// Directly через envelopeResult числа разобранного массива — float64
-	// (MCP-клиент на проводе декодирует их в json.Number).
+	// Directly через envelopeResult числа разобранного массива — json.Number:
+	// UseNumber сохраняет точные литералы (MCP-клиент на проводе тоже видит
+	// json.Number).
 	direct := m.envelopeResult("s", "array-text", time.Now(), &mcp.CallToolResult{
 		Content: []mcp.Content{&mcp.TextContent{Text: "[1, 2, 3]"}},
 	}, nil)
@@ -213,10 +214,10 @@ func TestEnvelopeDataParsesJSONArrays(t *testing.T) {
 	if !ok || len(darr) != 3 {
 		t.Fatalf("direct data не массив из 3 элементов: %T %#v", denv["data"], denv["data"])
 	}
-	for i, want := range []float64{1, 2, 3} {
-		got, ok := darr[i].(float64)
-		if !ok || got != want {
-			t.Fatalf("direct data[%d] = %T %v, want float64 %v", i, darr[i], darr[i], want)
+	for i, want := range []string{"1", "2", "3"} {
+		got, ok := darr[i].(json.Number)
+		if !ok || string(got) != want {
+			t.Fatalf("direct data[%d] = %T %v, want json.Number %v", i, darr[i], darr[i], want)
 		}
 	}
 

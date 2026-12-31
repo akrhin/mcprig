@@ -888,7 +888,7 @@ func TestWarmVectorsCoversAllBatches(t *testing.T) {
 	}
 	fp := "test-fp"
 	m.searchVecs.mu.Lock()
-	m.searchVecs.warming = fp
+	m.searchVecs.warming = map[string]bool{fp: true}
 	m.searchVecs.mu.Unlock()
 	m.warmCatalogVectors(fp, m.config().Search, keys, texts)
 	m.searchVecs.mu.Lock()

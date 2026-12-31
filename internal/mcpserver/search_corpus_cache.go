@@ -55,9 +55,17 @@ func (m *Manager) storeSearchCatalog(name string, tools []*mcp.Tool, serverText 
 	if m.searchCat == nil {
 		m.searchCat = make(map[string]searchCatEntry)
 	}
+	// Просроченные снимки чужих имён (Reload с новыми именами путей) не ждут
+	// своего чтения: иначе карта растёт с каждой перезагрузкой набора.
+	now := time.Now()
+	for key, entry := range m.searchCat {
+		if now.Sub(entry.at) >= searchCatalogCacheTTL {
+			delete(m.searchCat, key)
+		}
+	}
 	m.searchCat[name] = searchCatEntry{
 		tools:      tools,
-		at:         time.Now(),
+		at:         now,
 		serverText: serverText,
 		owner:      e,
 		srvCfg:     srvCfg,
@@ -113,6 +121,10 @@ func (m *Manager) invalidateSearchCatalog(name string) {
 // снимка без диала, сорванная сессия перечитывается как раньше.
 func (m *Manager) searchCatalogFor(ctx context.Context, name string, e *entry) ([]*mcp.Tool, error) {
 	if cached := e.cachedTools(); cached != nil {
+		// TTL снимка стережёт только выгруженный сервер (cachedSearchCatalogFor):
+		// у живого свежесть держат list_changed/refresh/reload, живой кэш не
+		// протухает по возрасту, и пересохранение снимка с новым at не дает
+		// ничего, кроме записи под замком на каждый поиск.
 		tools, err := m.serverTools(ctx, name)
 		if err != nil {
 			return nil, err

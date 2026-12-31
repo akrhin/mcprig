@@ -10,7 +10,6 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/akrhin/mcprig/internal/config"
 	"github.com/akrhin/mcprig/internal/redact"
 )
 
@@ -52,9 +51,16 @@ func (m *Manager) envelopeResult(server, command string, start time.Time, res *m
 	ok := !res.IsError && callErr == nil
 	secrets := m.allSecrets()
 	rawText := joinText(res.Content)
-	text := config.ScrubSecrets(rawText, secrets)
+	text, _ := redact.Text(rawText, secrets)
 	data, truncated := envelopeData(res, rawText)
 	data, _ = redact.Structured(data, secrets)
+	// Non-text MCP blocks (images, audio, embedded resources) are not part of
+	// the JSON envelope, but they must survive beside it and be counted: a
+	// lone ImageContent result must not look like an empty success.
+	nonText := nonTextContent(res.Content)
+	if masked, changed := redact.ContentList(nonText, secrets); changed {
+		nonText = masked
+	}
 	ms := time.Since(start).Milliseconds()
 	if ms < 0 {
 		ms = 0
@@ -67,6 +73,9 @@ func (m *Manager) envelopeResult(server, command string, start time.Time, res *m
 		"text":      text,
 		"data":      data,
 		"truncated": truncated,
+	}
+	if len(nonText) > 0 {
+		env["non_text_blocks"] = len(nonText)
 	}
 	if !ok {
 		errText := ""
@@ -87,7 +96,8 @@ func (m *Manager) envelopeResult(server, command string, start time.Time, res *m
 		if errText == "" {
 			errText = "ошибка вызова"
 		}
-		env["error"] = config.ScrubSecrets(errText, secrets)
+		text, _ := redact.Text(errText, secrets)
+		env["error"] = text
 	}
 	compact, err := json.Marshal(env)
 	if err != nil {
@@ -95,19 +105,35 @@ func (m *Manager) envelopeResult(server, command string, start time.Time, res *m
 		env["data"] = text
 		compact, err = json.Marshal(env)
 		if err != nil {
+			content := []mcp.Content{&mcp.TextContent{Text: err.Error()}}
 			return &mcp.CallToolResult{
 				IsError: res.IsError,
-				Content: []mcp.Content{&mcp.TextContent{Text: err.Error()}},
+				Content: append(content, nonText...),
 				Meta:    copyMeta(res.Meta),
 			}
 		}
 	}
+	content := []mcp.Content{&mcp.TextContent{Text: string(compact)}}
+	content = append(content, nonText...)
 	return &mcp.CallToolResult{
-		Content:           []mcp.Content{&mcp.TextContent{Text: string(compact)}},
+		Content:           content,
 		StructuredContent: env,
 		IsError:           res.IsError,
 		Meta:              copyMeta(res.Meta),
 	}
+}
+
+// nonTextContent returns the non-text blocks of a result in order; text JSON
+// stays in the envelope text/data fields and is not duplicated here.
+func nonTextContent(content []mcp.Content) []mcp.Content {
+	var out []mcp.Content
+	for _, item := range content {
+		if _, ok := item.(*mcp.TextContent); ok || item == nil {
+			continue
+		}
+		out = append(out, item)
+	}
+	return out
 }
 
 const truncatedMarker = "_mcprig_truncated"
@@ -124,8 +150,8 @@ func envelopeData(res *mcp.CallToolResult, text string) (any, bool) {
 		if obj, ok := data.(map[string]any); ok && fastMCPWrapper(obj) {
 			if raw, ok := obj["result"].(string); ok {
 				if s := strings.TrimSpace(raw); strings.HasPrefix(s, "{") || strings.HasPrefix(s, "[") {
-					var parsed any
-					if json.Unmarshal([]byte(raw), &parsed) == nil {
+					// UseNumber: literals past 2^53 must reach data unchanged.
+					if parsed, err := decodeNestedStructuredDump(raw); err == nil {
 						if m, isMap := parsed.(map[string]any); isMap {
 							if marker, ok := obj[truncatedMarker]; ok {
 								m[truncatedMarker] = marker
@@ -141,8 +167,9 @@ func envelopeData(res *mcp.CallToolResult, text string) (any, bool) {
 	}
 	var data any
 	if s := strings.TrimSpace(text); strings.HasPrefix(s, "{") || strings.HasPrefix(s, "[") {
-		var parsed any
-		if json.Unmarshal([]byte(text), &parsed) == nil {
+		// UseNumber+trailing check: numbers past 2^53 stay exact and trailing
+		// garbage keeps data nil as before.
+		if parsed, err := decodeNestedStructuredDump(text); err == nil {
 			data = parsed
 		}
 	}

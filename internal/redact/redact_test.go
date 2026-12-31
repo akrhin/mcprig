@@ -154,3 +154,129 @@ func TestCallToolResultNoSecretsReturnsSamePointer(t *testing.T) {
 		t.Fatal("nil-результат не сохранился")
 	}
 }
+
+// A1: числовой секрет из инвентаря маскируется во всех числовых формах
+// (json.Number, целые, float), а соседние большие числа остаются точными.
+func TestStructuredMasksNumericSecretsKeepsLargeNumbers(t *testing.T) {
+	const expSecret = "1e21"
+	const intSecret = "9007199254740993"
+	secrets := []string{expSecret, intSecret}
+	in := map[string]any{
+		"expNum":    json.Number(expSecret),
+		"expFloat":  float64(1e21),
+		"intNum":    json.Number(intSecret),
+		"intValue":  int64(9007199254740993),
+		"uintValue": uint64(9007199254740993),
+		"huge":      json.Number("18446744073709551615"),
+		"neighbor":  json.Number("9007199254740995"),
+		"plain":     float64(2.5),
+		"small":     int(7),
+	}
+	got, changed := Structured(in, secrets)
+	if !changed {
+		t.Fatal("числовые секреты не распознаны")
+	}
+	out := got.(map[string]any)
+	for _, key := range []string{"expNum", "expFloat", "intNum", "intValue", "uintValue"} {
+		if out[key] != "***" {
+			t.Errorf("%s = %T %v, want ***", key, out[key], out[key])
+		}
+	}
+	if n, ok := out["huge"].(json.Number); !ok || n.String() != "18446744073709551615" {
+		t.Errorf("huge = %T %v, want exact json.Number", out["huge"], out["huge"])
+	}
+	if n, ok := out["neighbor"].(json.Number); !ok || n.String() != "9007199254740995" {
+		t.Errorf("neighbor = %T %v, want exact json.Number", out["neighbor"], out["neighbor"])
+	}
+	if out["plain"] != float64(2.5) || out["small"] != int(7) {
+		t.Errorf("обычные числа изменились: plain=%v small=%v", out["plain"], out["small"])
+	}
+	raw, err := json.Marshal(got)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	for _, secret := range secrets {
+		if strings.Contains(string(raw), secret) {
+			t.Errorf("секрет %q утёк в JSON: %s", secret, raw)
+		}
+	}
+	if !strings.Contains(string(raw), "18446744073709551615") {
+		t.Errorf("большое число потерялось/округлилось: %s", raw)
+	}
+}
+
+// A1: строка с JSON внутри (обёртка FastMCP) маскируется как JSON: числовой
+// секрет становится "***", а не голым ***, соседнее большое число точно.
+func TestStructuredStringJSONMasksNumericSecret(t *testing.T) {
+	raw := `{"api_key":1e21,"big":18446744073709551616,"nested":{"n":12345678901234567890}}`
+	in := map[string]any{"result": raw}
+	got, changed := Structured(in, []string{"1e21", "12345678901234567890"})
+	if !changed {
+		t.Fatal("изменений нет")
+	}
+	s, ok := got.(map[string]any)["result"].(string)
+	if !ok {
+		t.Fatalf("result не строка: %T", got.(map[string]any)["result"])
+	}
+	var parsed map[string]any
+	dec := json.NewDecoder(strings.NewReader(s))
+	dec.UseNumber()
+	if err := dec.Decode(&parsed); err != nil {
+		t.Fatalf("после маски JSON сломан: %v (%s)", err, s)
+	}
+	if parsed["api_key"] != "***" {
+		t.Errorf("api_key = %#v, want ***", parsed["api_key"])
+	}
+	if n, ok := parsed["big"].(json.Number); !ok || n.String() != "18446744073709551616" {
+		t.Errorf("big = %#v, want exact number", parsed["big"])
+	}
+	nested := parsed["nested"].(map[string]any)
+	if nested["n"] != "***" {
+		t.Errorf("nested.n = %#v, want ***", nested["n"])
+	}
+	for _, secret := range []string{"1e21", "12345678901234567890"} {
+		if strings.Contains(s, secret) {
+			t.Errorf("секрет %q остался в строке: %s", secret, s)
+		}
+	}
+}
+
+// A1: SchemaValues маскирует числовые значения схемы так же.
+func TestSchemaValuesMasksNumericSecret(t *testing.T) {
+	got, changed := SchemaValues(map[string]any{
+		"const": json.Number("1e21"),
+		"x":     json.Number("18446744073709551616"),
+		"y":     float64(1e21),
+	}, []string{"1e21"})
+	if !changed {
+		t.Fatal("SchemaValues не увидел числовой секрет")
+	}
+	m := got.(map[string]any)
+	if m["const"] != "***" || m["y"] != "***" {
+		t.Errorf("const=%#v y=%#v, want ***", m["const"], m["y"])
+	}
+	if n, ok := m["x"].(json.Number); !ok || n.String() != "18446744073709551616" {
+		t.Errorf("x = %#v, want exact", m["x"])
+	}
+}
+
+// A1: текстовый JSON-блок с числовым секретом остаётся валидным JSON с "***",
+// а не с голым *** (иначе envelope теряет data).
+func TestContentJSONTextMasksNumericSecret(t *testing.T) {
+	raw := `{"api_key":1e21,"big":18446744073709551616}`
+	res := &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: raw}}}
+	got := CallToolResult(res, []string{"1e21"})
+	text := got.Content[0].(*mcp.TextContent).Text
+	var parsed map[string]any
+	dec := json.NewDecoder(strings.NewReader(text))
+	dec.UseNumber()
+	if err := dec.Decode(&parsed); err != nil {
+		t.Fatalf("JSON text broken by mask: %v (%s)", err, text)
+	}
+	if parsed["api_key"] != "***" {
+		t.Fatalf("api_key = %#v, want ***", parsed["api_key"])
+	}
+	if n, ok := parsed["big"].(json.Number); !ok || n.String() != "18446744073709551616" {
+		t.Fatalf("big = %#v, want exact", parsed["big"])
+	}
+}

@@ -34,14 +34,14 @@ func ParsePermissions(raw json.RawMessage) (*Permissions, string) {
 // Order (first non-empty wins, last matching rule within a level wins):
 // server rules, global rules, server default, global default, implicit allow.
 func DenyReason(global, server *Permissions, serverName, command string) (string, bool) {
-	return DenyReasonFor(global, server, serverName, command, serverName, command)
+	return DenyReasonFor(global, server, command, serverName, command)
 }
 
 // DenyReasonFor splits the two subjects: the server block's rules match
-// serverServer/serverCommand, global rules match globalServer/globalCommand.
-// A call inside a nested set passes the root server and "<rest>/<tool>" to the
-// server layer, and the full path with the bare tool to the global layer.
-func DenyReasonFor(global, server *Permissions, serverServer, serverCommand, globalServer, globalCommand string) (string, bool) {
+// serverCommand, global rules match globalServer/globalCommand. A call inside a
+// nested set passes the root server and "<rest>/<tool>" as serverCommand, and
+// the full path with the bare tool to the global layer.
+func DenyReasonFor(global, server *Permissions, serverCommand, globalServer, globalCommand string) (string, bool) {
 	if server != nil {
 		if r := lastMatch(server.Rules, func(r Rule) bool { return globMatch(r.Pattern, serverCommand) }); r != nil {
 			return r.Message, r.Action == PermissionDeny

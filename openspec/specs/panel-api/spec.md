@@ -60,7 +60,8 @@ because a short explicit value is being scrubbed.
 ### Requirement: State snapshot for first paint
 
 `GET /api/state` MUST return the registry's `servers`, the `sets` views, the
-`firstPort` of the allocation range and the running binary's `version`. Every
+`firstPort` of the allocation range, the running binary's `version` and
+`authMode` (`none`, `proxy`, `password` or `proxy+password`). Every
 entry of `servers` MUST keep its `env` and `headers` keys and map shape. A value
 MUST be replaced with `***` when its key name is sensitive (`authorization`,
 `token`, `key`, `secret`, `password` and compound or plural forms) or when the
@@ -76,9 +77,9 @@ value; on create there is no stored value, so the mask MUST be discarded — an
 set — and a stored value MUST NOT be overwritten by the mask; the export routes
 MUST stay literal as the operator's backup.
 
-#### Scenario: State answers all four keys
+#### Scenario: State answers all five keys
 - **WHEN** an authenticated client calls `GET /api/state`
-- **THEN** the body carries `servers`, `sets`, `firstPort` and `version`
+- **THEN** the body carries `servers`, `sets`, `firstPort`, `version` and `authMode`
 
 #### Scenario: Server env and header values are masked
 - **WHEN** a server's `env` or `headers` carries a value under a sensitive name or in an explicit token shape (known prefix, URL with credentials, long high-entropy string)
@@ -135,7 +136,9 @@ from `name`, and the backend never renames it silently. A client-supplied
 active key or creating a key when the set has none, without touching the other
 keys; a non-string, non-null `token` MUST be `400`, and `null` MUST leave the
 keys unchanged. `open` MUST be accepted and MUST reach a running listener by
-reload, not restart.
+reload, not restart. A change of `port`, or a new or changed `${VAR}` in any
+server field (including `env`, HTTP `headers` and `skillsDir`), MUST restart
+the set.
 
 #### Scenario: PUT token replaces the primary key
 
@@ -157,12 +160,27 @@ message.
 - **WHEN** a create body names the set `My Set`
 - **THEN** the answer is `400` naming the allowed characters and no set is created
 
+#### Scenario: The id all is reserved for new sets
+- **WHEN** a create body names the set `all` (or `ALL`)
+- **THEN** the answer is `400` naming the reservation because `all` means all sets in statistics, and an existing registry record with id `all` still loads and updates
+
 ### Requirement: Lifecycle routes and delete atomicity
 
 `POST /api/sets/<id>/start`, `/stop` and `/restart` MUST exist and MUST answer
 `404` when the set was deleted under the operation. Deletion MUST be atomic with
-start and restart: the start either runs and is stopped by the delete, or answers
-`404`, leaving no orphan process or occupied port. If the set directory cannot
+start, restart and a recreate of the same id: the start either runs and is
+stopped by the delete, or answers `404`, leaving no orphan process or occupied
+port. Deletion MUST hold the set lock through stop, directory removal and
+forgetting only the process generation it started with, so a delete never
+removes a new set with the same id. Each registry set MUST carry an in-memory
+instance generation (not serialized): a reload or STOP from an old snapshot
+MUST answer `404`. A new set MUST be published only after any directory left by
+a partial delete of the same id is removed under the set lock; that cleanup
+MUST NOT hold the global registry lock (registry reads, reloads and key
+revocations of other sets MUST NOT wait for it), and the validated id and port
+MUST stay reserved with conflicts re-checked before publication; a cleanup
+failure MUST answer `409` and MUST NOT reuse the old directory or `oauth.json`.
+If the set directory cannot
 be removed, deletion MUST still remove the set from the registry and stop it,
 and MUST answer `500` with `ok: false`, `partial: true`, `error` and
 `cleanupError`, naming the remaining `sets/<id>` directory and bearer key, with
@@ -175,6 +193,18 @@ data-directory paths stripped and the set's secrets masked.
 #### Scenario: A leftover set directory is a partial delete
 - **WHEN** removing the set directory fails during a delete
 - **THEN** the answer is `500` with `ok: false`, `partial: true`, `error` and `cleanupError`, and the set is stopped and gone from the registry
+
+#### Scenario: Old instance reload or STOP after recreate
+- **WHEN** a reload or STOP with an old registry snapshot reaches a set id that was deleted and recreated with a new instance
+- **THEN** it answers `404` and does not touch the new set or its directory
+
+#### Scenario: Partial delete leftovers are not inherited
+- **WHEN** a create reuses an id whose directory remained after a partial delete, with `oauth.json` in it
+- **THEN** the leftover directory is removed under the set lock before the record is published; if cleanup fails the answer is `409` and the old OAuth store is not inherited
+
+#### Scenario: Cleanup of one set does not block other sets
+- **WHEN** leftover cleanup for set A is in progress
+- **THEN** reading the registry, reloading or revoking keys of another set B completes without waiting, and a concurrent create sees A's id and port as reserved
 
 ### Requirement: Key issuance preserves earlier keys
 
@@ -194,11 +224,21 @@ the ninth. A running set MUST take the new key by reloading, not restarting.
 
 `DELETE /api/sets/<id>/keys/<keyID>` MUST revoke one key and leave the rest
 working. Revoking the last active key MUST stop the set and answer with
-`stopped: true` and `activeKeys: 0`.
+`stopped: true` and `activeKeys: 0`. If the updated key list cannot be delivered
+or confirmed for a remaining key, the set MUST be stopped and report `stopped:
+true` with a scrubbed `reloadError`, so a revoked key never stays usable. A committed durability failure MUST still apply it, answering `200` with a scrubbed `durabilityError`.
 
 #### Scenario: Last key revocation stops the set
 - **WHEN** the only active key of a running set is revoked
 - **THEN** the set is stopped and the body carries `stopped: true` and `activeKeys: 0`
+
+#### Scenario: Unconfirmed key delivery stops the set
+- **WHEN** revoking one of several active keys cannot deliver or confirm the new key list to the running set
+- **THEN** the set is stopped so the revoked key no longer works, `stopped: true` and a scrubbed `reloadError` are returned
+
+#### Scenario: Committed durability warning still applies revocation
+- **WHEN** the registry rename succeeded but its directory fsync failed while a key is revoked
+- **THEN** the revocation still applies (delivery to a running set or stopping the last-key set), the `200` answer keeps the usual fields plus a scrubbed `durabilityError`, and a WARN is logged; a registry error before the commit fails the request and applies nothing
 
 ### Requirement: Reload without a restart
 
@@ -211,7 +251,50 @@ name the missing-key cause. A change the process cannot apply live MUST report
 the field in `restartNeeded`. On Windows, where `SIGHUP` cannot be delivered,
 a reload of a running set MUST write `servers.json`, report
 `restartNeeded: ["process"]` and answer `reloaded: false` with the cause in
-`reason`; the new configuration MUST apply on the next start. When the 3 s wait
+`reason`; the new configuration MUST apply on the next start. A set deleted
+or recreated with a new instance before the reload acquires the set lock MUST
+answer `404` and MUST NOT recreate the set directory. `reloadBudget` MUST cover
+one bounded registry snapshot of the set and its servers (a single `Store.mu`
+acquire) before the set lock, the fresh snapshot under it, the running set's
+runtime reread under the same deadline, the set-lock wait, config write/`pruneLock`
+and the ack wait from one total deadline
+started at handler entry: the ack gets only the remaining share of that budget,
+not a fresh window. If any registry read (including the runtime reread) passes
+the operation deadline, the handler MUST fail within the budget as a scrubbed
+`500` without rereading the registry or waiting on `Store.mu` again for the
+error response. The stopped branch MUST build `servers.json` from the snapshot's
+servers. Set secrets MUST be resolved lazily only to scrub actual error,
+refusal or durability text, from the already obtained set/server snapshot and
+only a cached/local inventory (active cache, `env.json`, process env), never
+through `Secrets.Resolve`/OpenBao or a fresh `Store` read; a successful or
+stopped reload and pure deadline branches (snapshot timeout, set-lock timeout,
+runtime reread timeout and ack timeout without diagnostic text) MUST perform no
+secret resolution and no OpenBao call, and the set-lock timeout branch MUST stay
+bounded within `reloadBudget` without registry or secret rereads. When the cached
+inventory is incomplete for any referenced `${VAR}`, raw error/durability text
+MUST be replaced by the controlled reason `детали ошибки скрыты: секреты набора
+недоступны без OpenBao` (never returned or logged raw), and no network call may
+run under the per-set lock. The same cached/local snapshot rule MUST apply to
+every reload path — `PUT /api/sets/<id>`, skills approval, key issue/revoke via
+`reloadSetView` and the key-revoke durability warning: error, durability,
+`reloadError`, `restartNeeded` and ack-timeout responses MUST NOT call
+`Secrets.Resolve`/OpenBao or a fresh `Store.Server`; successful and
+stopped-no-error paths MUST resolve nothing. Reload error/durability logs for
+stopped and running sets MUST NOT contain raw `err`/`durabilityErr`: complete
+inventory logs `ScrubSecrets` text (host data-dir path may stay), incomplete
+inventory logs the hidden reason; responses MUST hide the path. An ack timeout keeps its `200`
+`{"reloaded":false,"error":"применение перезагрузки не подтверждено: …"}` shape. If no budget remains before the signal, no `SIGHUP` is sent
+and the honest committed outcome is returned (`200`, `reloaded:false`,
+`restartNeeded:["process"]`, error naming the committed config and the
+exhausted budget) — the `committed_not_applied` contract is preserved; a lock
+timeout before commit stays `500`.
+Cancellation before the `servers.json` write MUST return the cancellation and
+write nothing; once the write commits, ANY error before the signal (nonce,
+`reload.request`, SIGHUP) MUST return a committed outcome (`200`,
+`reloaded:false`, `restartNeeded:["process"]`, error naming the committed
+config), never a bare cancellation or `500`; `500` MUST be only for a failure
+before commit. An unconfirmed acknowledgement MUST start its `error` with
+`применение перезагрузки не подтверждено: …`. When the 3 s wait
 times out, `error` MUST keep
 its cause: an unreadable or unparsable `reload.status` is named and logged, and
 an error from an answer without the expected nonce is appended as
@@ -230,7 +313,12 @@ stays quiet).
 #### Scenario: A reload timeout keeps its cause
 
 - **WHEN** the ack wait times out because `reload.status` cannot be read or a late answer carries an error without the nonce
-- **THEN** the returned `error` names the read failure or appends `ответ без метки: …`, and the cause is logged
+- **THEN** the returned `error` starts with `применение перезагрузки не подтверждено: `, names the read failure or appends `ответ без метки: …`, and the cause is logged
+
+#### Scenario: Failure after commit is a committed outcome
+
+- **WHEN** `servers.json` was replaced but writing `reload.request`, building the nonce or sending `SIGHUP` fails
+- **THEN** the answer is `200` with `reloaded:false`, `restartNeeded:["process"]` and an error `конфигурация набора записана, но перезагрузка не применена: …`, not `500`
 
 #### Scenario: Stopped set still writes the file
 - **WHEN** reload is requested for a stopped set that has an active key
@@ -251,6 +339,24 @@ stays quiet).
 #### Scenario: Windows reload is restart-needed
 - **WHEN** a running set is reloaded on Windows, where SIGHUP is unavailable
 - **THEN** `servers.json` is written, the answer carries `reloaded: false` and `reason`, `restartNeeded` contains `process`, and the config applies on the next start
+
+#### Scenario: Registry lookup is bounded by reload budget
+- **WHEN** a registry write holds the registry lock past the reload operation deadline
+- **THEN** both the initial and the fresh snapshot fail within `reloadBudget` as a scrubbed `500` instead of exceeding the budget
+
+#### Scenario: Reload resolves secrets lazily only for scrubbing
+- **WHEN** a reload succeeds, stops, or fails on a pure deadline (snapshot, set-lock, runtime reread or ack timeout)
+- **THEN** no `Secrets.Resolve` or OpenBao call happens; when an error, refusal or durability text needs scrubbing, it uses the cached/local inventory from the snapshot and never a fresh registry or OpenBao read, keeping the set-lock timeout within `reloadBudget`
+- **WHEN** the cached inventory is incomplete for a referenced `${VAR}` on an error/durability path
+- **THEN** the raw text is replaced by the controlled reason `детали ошибки скрыты: секреты набора недоступны без OpenBao` in response and log; an ack timeout stays `200` `reloaded:false` with `применение перезагрузки не подтверждено: …`
+
+#### Scenario: PUT, skills and key reload paths use snapshot inventory and safe logs
+- **WHEN** `PUT /api/sets/<id>`, skill approval or key issue/revoke/durability hits error, durability, `reloadError`, `restartNeeded` or ack timeout with a cold OpenBao cache
+- **THEN** no `Secrets.Resolve`/OpenBao call or fresh `Store.Server` happens, responses use scrubbed snapshot inventory or the hidden reason, and stopped/running reload logs never contain raw `err`/`durabilityErr` (scrubbed text for complete inventory, hidden reason for incomplete)
+
+#### Scenario: Late registry reads do not outlive the reload budget
+- **WHEN** a writer takes `Store.mu` after the first snapshot (or after the fresh snapshot) and holds it past the reload deadline
+- **THEN** a running set's runtime reread fails within the budget and the handler answers a bounded scrubbed `500` before the writer releases, without another registry lookup for the error response; a stopped set writes its file from the snapshot servers without rereading them, and no config is changed or `SIGHUP` sent on the timeout path
 
 ### Requirement: Server list semantics
 

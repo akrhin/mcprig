@@ -220,7 +220,9 @@ func TestToolForCallErrorScrubsForeignSecret(t *testing.T) {
 	m := testManager(&config.Config{Servers: []*config.Server{srvA, srvB}}, &dials, 0)
 	defer m.Close()
 	m.LockPath = filepath.Join(t.TempDir(), "tools.lock.json")
-	m.storeTools(m.find("alpha"), []*mcp.Tool{{Name: "echo"}})
+	if err := m.storeTools(context.Background(), m.find("alpha"), []*mcp.Tool{{Name: "echo"}}); err != nil {
+		t.Fatalf("storeTools: %v", err)
+	}
 	if !slices.Contains(m.allSecrets(), secB) {
 		t.Fatalf("тестовый секрет не попал в m.allSecrets(): %v", m.allSecrets())
 	}

@@ -58,9 +58,9 @@ in the first iteration. POSIX-only tests skip with an explicit reason
 (`requirePOSIX`, `requireFilePerm`, `symlinkOrSkip`), `e2e` skips on Windows,
 and the Windows platform tests (`*_windows_test.go`, Job Object, DACL, lock
 messages) run for real. The `acceptance` job installs pinned
-`playwright@1.65.0` and `axe-core@4.14.1`, runs `panel.cjs` (28 steps without
-`ACC_DAP`) and `gui-phase4.cjs` (25 checks) against a passwordless panel plus a
-second password-protected panel for `/login`; `sandbox-e2e` installs bubblewrap
+`playwright@1.65.0` and `axe-core@4.14.1`, runs `panel.cjs` (33 steps without
+`ACC_DAP`) and `gui-phase4.cjs` (27 checks, `ACC_LOGIN_PASSWORD` set) against a
+passwordless panel plus a second password-protected panel for `/login`; `sandbox-e2e` installs bubblewrap
 on `ubuntu-latest` and runs `scripts/sandbox-e2e.sh`, which fails on `SKIP`;
 `contract-e2e` builds `mcprig`, raises a password-protected panel on 9150 and
 runs `scripts/contract-e2e.sh` with `E2E_AUTH=1 E2E_PASSWORD`.
@@ -168,10 +168,12 @@ skipped run cannot read as a passed gate.
 ## Panel acceptance
 
 `scripts/acceptance/panel.cjs` walks the panel from an empty data directory and
-checks 40 things a person would do by hand — the rail, themes, navigation, sets,
-servers, keys, tools, statistics, the log, variables, import. 12 of them attach
-a stdio MCP server and therefore need `ACC_DAP`; without it those steps are
-skipped with a line each and the rest still run. It needs Playwright, and the
+checks 45 scenarios a person would do by hand — the rail, themes, navigation,
+sets, servers, keys, tools, statistics, the log, variables, import, plus the
+P6R4 key-profile, Calls/stats, Search and Export flows and the P6R5 Stats/KPI
+partial/unavailable/empty states. 12 scenarios attach a stdio MCP server and
+therefore need `ACC_DAP`; without it those steps are skipped with a line each
+and the remaining 33 steps still run. It needs Playwright, and the
 panel must be empty and passwordless:
 
 ```bash
@@ -181,14 +183,14 @@ ACC_BASE=http://127.0.0.1:9131 ACC_DAP=/path/to/stdio-mcp \
 ```
 
 A failed step prints the browser state next to it, so a timing flake is told
-apart from a defect. CI runs the 28 steps that need no stdio server: the
+apart from a defect. CI runs the 33 steps that need no stdio server: the
 `acceptance` job in `.github/workflows/ci.yml` builds the binary, starts the
 panel on a free port of 9100–9189 and a password-protected panel on a second
 free port for `/login`, and waits for `/healthz`. Who changed the
 panel's routes or forms without updating the script sees a red job rather than
 a stale green one.
 
-`scripts/acceptance/gui-phase4.cjs` adds 25 browser checks for the phase-4 GUI
+`scripts/acceptance/gui-phase4.cjs` adds 27 browser checks (26 when the password panel is not configured) for the phase-4 GUI
 and accessibility behaviour: session expiry (a `401` or `login:true` answer),
 `h1` and `role=alert`, the tools search field, the static status bar, keyboard
 navigation of the appearance menu, the skip-link keeping the SPA route and
@@ -207,8 +209,10 @@ It needs Playwright, exactly `axe-core@4.14.1`, a fresh passwordless panel
 (`ACC_BASE`) and a password-protected panel with `/login` (`ACC_LOGIN_BASE`,
 GET `/login` must return the form), both mandatory (the script does not guess
 ports); `ACC_DAP` is unused.
-`bash scripts/gate.sh --full` runs it after `panel.cjs` with both panels; the CI
-`acceptance` job runs both `panel.cjs` (28 steps) and `gui-phase4.cjs`.
+`bash scripts/gate.sh --full` runs it after `panel.cjs` with both panels, passing
+`ACC_LOGIN_PASSWORD` so the password login/logout/BFCache checks run; the CI
+`acceptance` job does the same and runs both `panel.cjs` (33 steps without
+`ACC_DAP`) and `gui-phase4.cjs` (27 checks with the password panel).
 
 ### Deployment matrix acceptance
 

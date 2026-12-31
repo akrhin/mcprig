@@ -386,7 +386,15 @@ registration, code exchange and refresh are handled by the MCP SDK
 The panel runs the same flow for a person at a browser: **authorize** in the
 server row, the link in a dialog, and the code arrives at `GET
 /oauth/callback` of the panel's own address. The panel then restarts the set,
-because a running process reads its token at start.
+because a running process reads its token at start. A panel login is bound to
+the set's instance (`Set.Instance`): per-set lock serializes publishing `pending`
+(recheck + publish; delayed stale POST answers `404`), the pre-`oauth.OpenStore`
+check (stale login creates no set directory), the `OpenStore` critical section
+(DELETE/CREATE waits for it), the post-open recheck, token/client writes and
+restart, so a login that finishes after DELETE/CREATE cannot write
+`oauth.json`/`oauth-clients.json` for or restart the new set; flow state is
+keyed by instance (new set status `idle`; an old completion cannot overwrite a
+new pending flow), and the new set never inherits the old OAuth account.
 
 The listener binds nothing until a token is actually needed. Tokens survive a
 restart, so a refresh does not require the browser again.

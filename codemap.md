@@ -36,7 +36,8 @@ Two processes come out of one `main`:
   tool descriptor is denied, sandbox failure denies, unreadable lock file denies
   (`internal/toollock/codemap.md`, `internal/sandbox/codemap.md`).
 - Panel and set never share memory — reload is a file plus a nonce plus a signal
-  (`internal/manager/runtime.go:786`); on Windows SIGHUP is unavailable and
+  (`internal/manager/runtime.go:861`, with a refcounted per-set lock and process
+generation so delete/recreate of one id cannot race); on Windows SIGHUP is unavailable and
   reload is reported as `restartNeeded:["process"]` (config applies at next start).
 - OS primitives — exclusive file locks (`LockFileEx` on Windows), file identity
   (ctime/inode/volume), protected permissions (Unix chmod / Windows DACL), default
@@ -60,6 +61,28 @@ Two processes come out of one `main`:
 | `design/` | Logos, tokens, UI screenshots; not part of the build | — |
 | `tools/` | Out-of-build evaluation tooling: the AgentBench v2 stand (`agentbench/`, contract `docs/history/proposals/0004-agentbench-v2.md`) and the frozen holdout decider (`holdout/`) | — |
 | `site/` | The static landing page, published to GitHub Pages by `.github/workflows/pages.yml`; images are copied from `design/` and `docs/diagrams/` at deploy, not duplicated | — |
+
+- **P6 Round 4 (172b569).** The panel and set processes now also enforce the
+  R4 contracts recorded in `docs/decisions/0020-p6-r4-rework.md`: in-memory
+  set instance generations and cleanup-before-publish, bounded inter-process
+  lock waits, post-commit reload outcomes, per-fingerprint warm outcomes,
+  `set=all` compatibility selectors, numeric secret masking, `envelope`
+  non-text blocks, TLS ServerName checks, and relative codemap roots
+  (`scripts/codemap.mjs` stores `root: "."`, pinned by
+  `scripts/tests/codemap-test.mjs`). P6 R5/R6 (`3e06974`, `d7ce147`), R7
+  (`16f0463`), R8 (`28e638c`, `39e74fc`), R9 (`0d21f76`), R10 (`87c38d7`) and
+  R11 (iteration on top of `87c38d7`) keep the same contract set: revoke/START serialization, one
+  total `reloadBudget` covering bounded set+servers snapshots (including runtime
+  reread, no registry reread on timeout, cached/local-only secret scrubbing
+  with no OpenBao on success/deadlines), validate-before-cleanup CREATE cleaned
+  outside the global registry lock, whole-set numeric/text plus decoded-URI
+  literal/numeric scrubbing (linear spans, userinfo, both query `+` semantics)
+  without power blowup, pinned warm outcomes read under `c.mu`, shared
+  `maxBytes` budget for mixed-result attachments with raw dump type in `.raw`
+  sidecar/`X-Mcprig-Dump-Kind` (never user JSON) and scrubbed envelope blocks,
+  nested mixed restore preserving attachments from the dump, revoke durability
+  warnings, OAuth login bound to `Set.Instance` with atomic pending publish and
+  `OpenStore` critical section, and dual-identity `doctor` TLS checks.
 
 ## Flow
 

@@ -46,9 +46,9 @@ func (m *Manager) warnMissingLock(server string, tools int) {
 // observe записывает дескрипторы, которых в файле ещё нет, и запоминает хэш
 // изменившихся. Хэш изменившегося не становится одобренным: иначе карантин
 // снимался бы сам при первом же list_commands.
-func (m *Manager) observe(e *entry, tools []*mcp.Tool) {
+func (m *Manager) observe(ctx context.Context, e *entry, tools []*mcp.Tool) error {
 	if m.LockPath == "" || len(tools) == 0 {
-		return
+		return nil
 	}
 	name := e.server().Name
 	m.warnMissingLock(name, len(tools))
@@ -56,14 +56,14 @@ func (m *Manager) observe(e *entry, tools []*mcp.Tool) {
 	for _, t := range tools {
 		live[t.Name] = true
 	}
-	m.lockMu.Lock()
-	defer m.lockMu.Unlock()
 	now := time.Now().UTC().Format(time.RFC3339)
 	// Ошибка записи не рушит каталог, но и не проходит молча: пока файл не
 	// записан, карантин не знает, что одобрено, и вызовы не идут (quarantine).
 	// Запись пытается каждый следующий обход каталога: восстановленный файл
-	// снимает запрет без перезапуска.
-	err := toollock.Update(m.LockPath, func(f *toollock.File) bool {
+	// снимает запрет без перезапуска. m.lockMu не держим на время ожидания
+	// чужого замка: иначе занятый файл останавливает чтение карантина у всех
+	// вызовов; итог фиксируется под m.lockMu после UpdateContext.
+	err := toollock.UpdateContext(ctx, m.LockPath, func(f *toollock.File) bool {
 		dirty := false
 		for _, t := range tools {
 			key := toollock.Key(name, t.Name)
@@ -109,6 +109,14 @@ func (m *Manager) observe(e *entry, tools []*mcp.Tool) {
 		}
 		return dirty
 	})
+	if err != nil && ctxAborted(ctx, err) {
+		// Отмена или дедлайн вызывающего — не поломка файла: общий lockErr не
+		// портим (другие вызовы не должны пострадать), а текущий вызов
+		// получает ошибку и без обязательной записи не продолжается.
+		slog.Warn("карантин: ожидание tools.lock.json прервано", "path", m.LockPath, "server", name, "err", err)
+		return err
+	}
+	m.lockMu.Lock()
 	if err != nil {
 		// Битый файл и несостоявшаяся запись равно значат «одобрений нет»:
 		// карантин не может ручаться ни за один дескриптор.
@@ -118,26 +126,33 @@ func (m *Manager) observe(e *entry, tools []*mcp.Tool) {
 	// Своя же запись могла изменить файл: кэш обязан увидеть её на первом
 	// вызове, не дожидаясь смены mtime.
 	m.lockCache = lockCache{}
+	m.lockMu.Unlock()
+	return nil
+}
+
+// ctxAborted сообщает, что ошибка ожидания замка пришла от отмены, дедлайна
+// контекста вызывающего или локального потолка ожидания (он тоже возвращает
+// context.DeadlineExceeded), а не от поломки файла.
+func ctxAborted(ctx context.Context, err error) bool {
+	return ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
 }
 
 // observeNested approves a nested tool's first appearance in the outer lock,
 // keyed root + "<rest>/<tool>" and hashed under that qualified name: without it
 // the outer level never records nested descriptors, and a changed one would
 // pass until the inner set noticed. Returns the descriptor named for the lock.
-func (m *Manager) observeNested(e *entry, rest string, tool *mcp.Tool) *mcp.Tool {
+func (m *Manager) observeNested(ctx context.Context, e *entry, rest string, tool *mcp.Tool) (*mcp.Tool, error) {
 	qualified := *tool
 	qualified.Name = rest + "/" + tool.Name
 	if m.LockPath == "" {
-		return &qualified
+		return &qualified, nil
 	}
 	root := e.server().Name
 	m.warnMissingLock(root, 1)
 	key := toollock.Key(root, qualified.Name)
 	hash := toollock.Hash(&qualified)
 	now := time.Now().UTC().Format(time.RFC3339)
-	m.lockMu.Lock()
-	defer m.lockMu.Unlock()
-	err := toollock.Update(m.LockPath, func(f *toollock.File) bool {
+	err := toollock.UpdateContext(ctx, m.LockPath, func(f *toollock.File) bool {
 		cur, seen := f.Tools[key]
 		switch {
 		case !seen:
@@ -155,6 +170,11 @@ func (m *Manager) observeNested(e *entry, rest string, tool *mcp.Tool) *mcp.Tool
 		}
 		return false
 	})
+	if err != nil && ctxAborted(ctx, err) {
+		slog.Warn("карантин: ожидание tools.lock.json прервано", "path", m.LockPath, "server", root, "tool", qualified.Name, "err", err)
+		return nil, err
+	}
+	m.lockMu.Lock()
 	if err != nil {
 		// Та же сделка, что у observe: без записи карантин не ручается ни за
 		// что, и вызов fail-closed отклоняется.
@@ -162,7 +182,8 @@ func (m *Manager) observeNested(e *entry, rest string, tool *mcp.Tool) *mcp.Tool
 	}
 	m.lockErr = err
 	m.lockCache = lockCache{}
-	return &qualified
+	m.lockMu.Unlock()
+	return &qualified, nil
 }
 
 // lockFile returns the approved-descriptor record, re-reading the file only

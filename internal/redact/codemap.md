@@ -9,26 +9,61 @@ only text is masked. Standard library, `internal/config` and MCP SDK types.
 
 ## Design
 
-- `String` (`redact.go:15`) replaces known secrets through `config.ScrubSecrets`
-  and reports whether the text changed.
-- `Structured` (`:244`) walks any decoded JSON value: masks every string, turns
+- `String` (`redact.go:20`) replaces known secrets through `config.ScrubSecrets`
+  and reports whether the text changed; `Text` (`:448`) is the JSON-aware
+  text scrub used by proxy error text, envelope `text`/`error` and bare text
+  answers.
+- `Structured` (`:391`) walks any decoded JSON value: masks every string, turns
   non-empty string map values whose key matches `config.IsSecretName` into
   `***`, and keeps shape and non-string types; `Meta` (`:22`) applies it to
   `mcp.Meta` recursively by inventory and by secret key name, returning the
   same map when nothing changed.
-- `SchemaValues` (`:297`) is the same walk for decoded schemas with
+- `SchemaValues` (`:672`) is the same walk for decoded schemas with
   `json.Number` preserved, so a large numeric literal stays exact.
-- `ContentList` (`:38`) and `Content` (`:61`) mask every MCP Content type:
-  `TextContent`; `EmbeddedResource` (`ResourceContents` `:196`: URI, MIMEType,
+- `ContentList` (`:44`) and `Content` (`:67`) mask every MCP Content type:
+  `TextContent`; `EmbeddedResource` (`ResourceContents` `:202`: URI, MIMEType,
   Text and Meta; Blob untouched); `ResourceLink`; `ImageContent` and
   `AudioContent` MIMEType/Meta only (Data untouched); `ToolUseContent`;
   `ToolResultContent` recursively (Content, StructuredContent, Meta); unknown
   content types pass through. `ResourceContents` masks one resource pointer.
 - All helpers are copy-on-write: the caller's object is never mutated and the
-  original pointer is returned when nothing changed. `CallToolResult` (`:219`)
+  original pointer is returned when nothing changed. `CallToolResult` (`:228`)
   applies the mask to every content item, `StructuredContent` and the top-level
   `Meta`; a `Meta`-only change copies the result and returns a new pointer while
   the original `Meta`, `Content` and `StructuredContent` stay untouched.
+
+- **R4/R6 numeric secrets and JSON-aware text (2026-12-31).**
+  `Structured` (`redact.go:391`), `SchemaValues` (`:672`), `Content` (`:67`)
+  and `Text` (`:448`) handle JSON numbers: a number matching a secret literal
+  or equal numeric notation becomes the string `"***"` in a JSON-valid
+  position; other numbers stay exact (`json.Number`), no float64 conversion.
+  `Text` is JSON-aware: `stringValue` (`:475`) parses JSON objects/arrays with
+  `json.Number` and structurally masks them before deciding nothing changed,
+  and plain text also masks decimal tokens (`maskNumericTextTokens`, `:503`)
+  whose normalized value matches the inventory. Numeric matching uses
+  `numInventory` (`:269`; built once by `prepareNumbers` `:273`) and
+  `parseNumberLiteral` (`:302`) normalizing sign/digits/exponent (bounded
+  `maxNumericLiteralLen=1024`, `maxNumericExponent=1_000_000`, `:255-256`)
+  without `big.Rat` or power expansion; `numberMatches` (`:658`) is the
+  per-token check. String/JSON paths mask nested values and preserve map keys
+  and non-string scalars.
+
+- **R7/R8/R9 URI-aware masking (2026-12-31).** `maskURI` (`redact.go:468`) parses
+  the URI with `url.Parse`, masks `ResourceLink.URI` and
+  `ResourceContents.URI` through decoded userinfo, path segments, query
+  names/values and fragment (`maskURIComponents` `:479`, `maskURIPath` `:514`,
+  `maskURIAuthority` `:536`, `maskURIQuery` `:561`, `maskQueryComponent`
+  `:625`, `maskDecodedURIComponent` `:611`, `decodeURIComponent` `:640`).
+  Query decoding applies both form `+`-as-space and literal `+` semantics
+  (`maskQueryComponent`), covering partially percent-encoded secrets. R10
+  makes literal span collection linear in matches (sorted sweep `:769`,
+  `mergeSortedSpans` `:837`, `literalSpanProbe` test hook) and unions
+  literal+numeric spans linearly (`unionMaskSpans` `:862`); longest-first
+  order, 4–7-byte `literalTokenBoundary` (`:788`) and only-matched-raw-span
+  replacement are preserved; a non-secret URL stays byte-for-byte. `ResourceLink` `Name`/`Title`/`Description`/`MIMEType` and
+  `ResourceContents.MIMEType` use `maskText` (`:459`), binary blobs untouched
+  (`redact.go:108-115,214-219`). Tests: `p6_r7_test.go`, `p6_r8_test.go`,
+  `p6_r9_test.go`, `p6_r10_test.go`.
 
 ## Flow
 

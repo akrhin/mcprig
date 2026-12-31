@@ -202,9 +202,19 @@ func setUsage(ctx context.Context, client *http.Client, base string, creds panel
 		Schema *struct {
 			Tools int `json:"tools"`
 		} `json:"schema"`
+		Unreachable []string `json:"unreachable"`
+		Errors      []string `json:"errors"`
 	}
 	if err := json.Unmarshal(raw, &calls); err != nil {
 		return 0, "", fmt.Errorf("/api/calls: %w", err)
+	}
+	// HTTP 200 с unreachable/errors — не пустой журнал: иначе сбой чтения
+	// истории выглядел бы у оператора честным нулём вызовов и инструментов.
+	if len(calls.Unreachable) > 0 {
+		return 0, "", fmt.Errorf("/api/calls: набор %s недоступен", strings.Join(calls.Unreachable, ", "))
+	}
+	if len(calls.Errors) > 0 {
+		return 0, "", fmt.Errorf("/api/calls: %s", strings.Join(calls.Errors, "; "))
 	}
 	tools := 0
 	if calls.Schema != nil {

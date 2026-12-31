@@ -25,11 +25,17 @@ import (
 // Store is the manager registry. Every exported method takes the lock, so the
 // HTTP layer may call it from concurrent handlers.
 type Store struct {
-	mu      sync.Mutex
-	dir     string
-	path    string
-	data    Data
-	dropped []string
+	mu           sync.Mutex
+	dir          string
+	path         string
+	data         Data
+	dropped      []string
+	nextInstance uint64
+	// pendingIDs/pendingPorts резервируют проверенные id и порт на время
+	// beforePublish (очистка каталога идёт вне Store.mu, но публикация
+	// видит кандидата занятым).
+	pendingIDs   map[string]bool
+	pendingPorts map[int]bool
 }
 
 // Open reads <dir>/registry.json. A missing file starts an empty registry; an
@@ -156,6 +162,8 @@ func (s *Store) normalize() {
 		if set.ServiceToken == "" {
 			set.ServiceToken = randomHex(24)
 		}
+		s.nextInstance++
+		set.Instance = s.nextInstance
 		sets = append(sets, set)
 	}
 	s.data.Sets = sets
@@ -259,6 +267,8 @@ func (s *Store) applySeed(body []byte) error {
 			set.Keys = []Key{newKey(now)}
 			set.Token = set.Keys[0].Token
 		}
+		s.nextInstance++
+		set.Instance = s.nextInstance
 		s.data.Sets = append(s.data.Sets, set)
 	}
 	return nil
@@ -303,27 +313,49 @@ func (s *Store) saveOpen() error {
 	return nil
 }
 
-// commitLocked persists next and only then makes it the live state: an error
-// before rename leaves memory as it was, never ahead of disk. An error after
-// rename (durability) already replaced the file, so memory follows the disk.
-func (s *Store) commitLocked(next Data) error {
+// commitLockedOutcome persists next and makes it live after rename: a
+// pre-commit error leaves memory unchanged; a post-commit durability failure
+// already replaced the file, so memory follows the disk and the failure is
+// returned as a separate warning, never as an error that discards the change.
+func (s *Store) commitLockedOutcome(next Data) (warning, err error) {
 	body, err := marshalData(next)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if err := s.writeLocked(body); err != nil {
 		if atomicfile.Committed(err) {
 			s.data = next
-			return fmt.Errorf("реестр записан на диск, но durability не подтверждена: %w", err)
+			return fmt.Errorf("реестр записан на диск, но durability не подтверждена: %w", err), nil
 		}
-		return err
+		return nil, err
 	}
 	s.data = next
-	return nil
+	return nil, nil
+}
+
+// commitLocked persists next and only then makes it the live state: an error
+// before rename leaves memory as it was, never ahead of disk. An error after
+// rename (durability) already replaced the file, so memory follows the disk
+// and is returned as an error for callers that do not split warnings.
+func (s *Store) commitLocked(next Data) error {
+	warning, err := s.commitLockedOutcome(next)
+	if err != nil {
+		return err
+	}
+	return warning
 }
 
 // writeAtomic — точка подмены для теста сбоя durability после rename.
 var writeAtomic = atomicfile.Write
+
+// SetWriteAtomicForTest — шов для тестов других пакетов (manager): подменяет
+// запись файлов реестра и возвращает восстановление. Не для production;
+// тесты, использующие его, должны идти последовательно.
+func SetWriteAtomicForTest(fn func(path string, body []byte) error) func() {
+	prev := writeAtomic
+	writeAtomic = fn
+	return func() { writeAtomic = prev }
+}
 
 // writeLocked writes bytes atomically, keeps the previous version in
 // registry.json.bak and never leaves a partial registry.json behind.
@@ -496,6 +528,42 @@ func (s *Store) Set(id string) *Set {
 	return nil
 }
 
+// SnapshotContext reads a set snapshot together with the server list from one
+// Store.mu acquisition, bounded by ctx: a slow writer cannot hold an API
+// operation past its deadline and the set/servers pair stays consistent.
+func (s *Store) SnapshotContext(ctx context.Context, id string) (*Set, []Server, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
+	ticker := time.NewTicker(time.Millisecond)
+	defer ticker.Stop()
+	for {
+		if s.mu.TryLock() {
+			var out *Set
+			if set := s.setLocked(id); set != nil {
+				out = set.snapshot()
+			}
+			servers := make([]Server, len(s.data.Servers))
+			copy(servers, s.data.Servers)
+			s.mu.Unlock()
+			return out, servers, nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil, nil, ctx.Err()
+		case <-ticker.C:
+		}
+	}
+}
+
+// SetContext is Set with a bounded wait for the store mutex: if another
+// operation holds Store.mu past ctx's deadline it returns ctx.Err() instead of
+// blocking an API request beyond its operation budget.
+func (s *Store) SetContext(ctx context.Context, id string) (*Set, error) {
+	set, _, err := s.SnapshotContext(ctx, id)
+	return set, err
+}
+
 // snapshot copies the mutable parts of a set, so a caller cannot write back
 // into registry state through the returned pointer. Profiles, the rate limit
 // and Notify are maps or pointers: a shallow copy would let a handler edit the
@@ -553,34 +621,125 @@ func (s *Store) setIndexLocked(id string) int {
 // AddSet validates and stores one set, allocating a port and an initial key
 // unless the set is open.
 func (s *Store) AddSet(raw json.RawMessage) (*Set, error) {
+	return s.AddSetAfter(raw, nil)
+}
+
+// reserveLocked marks a validated id and port pending while beforePublish runs
+// outside Store.mu; concurrent creates/updates treat them as occupied.
+func (s *Store) reserveLocked(id string, port int) {
+	if s.pendingIDs == nil {
+		s.pendingIDs = make(map[string]bool)
+	}
+	if s.pendingPorts == nil {
+		s.pendingPorts = make(map[int]bool)
+	}
+	s.pendingIDs[id] = true
+	s.pendingPorts[port] = true
+}
+
+func (s *Store) releaseLocked(id string, port int) {
+	delete(s.pendingIDs, id)
+	delete(s.pendingPorts, port)
+}
+
+// AddSetAfter validates the request and reserves the validated id and port,
+// then runs beforePublish WITHOUT holding Store.mu (recursive directory
+// cleanup must not block registry reads, reloads or key revokes of other sets).
+// After a successful callback it re-checks registry conflicts under the lock
+// and publishes atomically. A beforePublish error is returned unchanged and
+// stores nothing; the manager uses it to remove leftovers of a deleted set
+// without touching them when the new request would be rejected.
+func (s *Store) AddSetAfter(raw json.RawMessage, beforePublish func(*Set) error) (*Set, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	in, err := decodeObject(raw)
 	if err != nil {
+		s.mu.Unlock()
 		return nil, err
 	}
 	set, err := s.buildSet(nil, in)
 	if err != nil {
+		s.mu.Unlock()
 		return nil, err
 	}
-	if s.setLocked(set.ID) != nil {
+	if s.setLocked(set.ID) != nil || s.pendingIDs[set.ID] {
+		s.mu.Unlock()
 		return nil, fmt.Errorf("набор %s уже есть", set.ID)
 	}
 	// Явный порт проверяем в системе и при создании: иначе набор запишется и
 	// упадёт на старте.
 	if raw, ok := in["port"]; ok && !isNull(raw) && portBusy(set.Port) {
+		s.mu.Unlock()
 		return nil, fmt.Errorf("порт %d занят процессом — выберите другой", set.Port)
 	}
+	if beforePublish != nil {
+		s.reserveLocked(set.ID, set.Port)
+		s.mu.Unlock()
+		var cbErr error
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					s.mu.Lock()
+					s.releaseLocked(set.ID, set.Port)
+					s.mu.Unlock()
+					panic(r)
+				}
+			}()
+			cbErr = beforePublish(set)
+		}()
+		s.mu.Lock()
+		s.releaseLocked(set.ID, set.Port)
+		if cbErr != nil {
+			s.mu.Unlock()
+			return nil, cbErr
+		}
+		// Пока шла очистка, другой писатель мог занять id/порт, удалить сервер
+		// или занять порт процессом: публикуем только после повторной проверки.
+		if s.setLocked(set.ID) != nil {
+			s.mu.Unlock()
+			return nil, fmt.Errorf("набор %s уже есть", set.ID)
+		}
+		for _, other := range s.data.Sets {
+			if other.Port == set.Port {
+				s.mu.Unlock()
+				return nil, busyErr{fmt.Sprintf("порт %d занят набором %s", set.Port, other.ID)}
+			}
+		}
+		var missing []string
+		for _, name := range set.Servers {
+			if s.serverLocked(name) == nil {
+				missing = append(missing, name)
+			}
+		}
+		if len(missing) > 0 {
+			s.mu.Unlock()
+			return nil, invalidf("в реестре нет серверов: %s", strings.Join(missing, ", "))
+		}
+		if portBusy(set.Port) {
+			s.mu.Unlock()
+			return nil, busyErr{fmt.Sprintf("порт %d занят процессом — выберите другой", set.Port)}
+		}
+	}
+	unlocked := false
+	unlock := func() {
+		if !unlocked {
+			unlocked = true
+			s.mu.Unlock()
+		}
+	}
+	defer unlock()
 	if !set.Open {
 		set.Keys = []Key{newKey(time.Now().UTC().Format(time.RFC3339))}
 		set.Token = set.Keys[0].Token
 	}
+	s.nextInstance++
+	set.Instance = s.nextInstance
 	next := s.data.clone()
 	next.Sets = append(next.Sets, set)
 	next.NextPort = nextPort(set.Port)
 	if err := s.commitLocked(next); err != nil {
 		return nil, err
 	}
+	unlock()
 	return set, nil
 }
 
@@ -685,13 +844,30 @@ func (s *Store) IssueKey(setID, profile, label string) (string, error) {
 }
 
 // RevokeKey revokes one key and reports how many active keys are left; zero
-// leaves the set without a token, and the caller stops it.
+// leaves the set without a token, and the caller stops it. A post-commit
+// durability failure is returned as an error here; callers that must still
+// apply the revocation use RevokeKeyWithWarning.
 func (s *Store) RevokeKey(setID, keyID string) (remaining int, err error) {
+	remaining, warning, err := s.RevokeKeyWithWarning(setID, keyID)
+	if err != nil {
+		return 0, err
+	}
+	if warning != nil {
+		return remaining, warning
+	}
+	return remaining, nil
+}
+
+// RevokeKeyWithWarning revokes one key and separates the pre-commit error
+// (nothing changed, memory and disk consistent) from a post-commit durability
+// warning (file and memory already reflect the revocation; the caller must
+// deliver the new key list or stop the set before reporting the warning).
+func (s *Store) RevokeKeyWithWarning(setID, keyID string) (remaining int, warning, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	set := s.setLocked(setID)
 	if set == nil {
-		return 0, fmt.Errorf("набор %s не найден", setID)
+		return 0, nil, fmt.Errorf("набор %s не найден", setID)
 	}
 	idx := -1
 	for i, key := range set.Keys {
@@ -701,7 +877,7 @@ func (s *Store) RevokeKey(setID, keyID string) (remaining int, err error) {
 		}
 	}
 	if idx < 0 {
-		return 0, fmt.Errorf("нет ключа %s у набора %s", keyID, setID)
+		return 0, nil, fmt.Errorf("нет ключа %s у набора %s", keyID, setID)
 	}
 	keys := make([]Key, len(set.Keys))
 	copy(keys, set.Keys)
@@ -714,10 +890,11 @@ func (s *Store) RevokeKey(setID, keyID string) (remaining int, err error) {
 	cp.Token = activeToken(keys)
 	next := s.data.clone()
 	next.Sets[s.setIndexLocked(setID)] = &cp
-	if err := s.commitLocked(next); err != nil {
-		return 0, err
+	warning, err = s.commitLockedOutcome(next)
+	if err != nil {
+		return 0, nil, err
 	}
-	return remaining, nil
+	return remaining, warning, nil
 }
 
 // SetKeyNote writes the key's label. An empty string clears it. The owner sees
@@ -754,9 +931,12 @@ func (s *Store) SetKeyNote(setID, keyID, note string) error {
 // allocPortLocked picks a free port without changing the live state.
 func (s *Store) allocPortLocked() (int, error) {
 	first, last := PortRange()
-	used := make(map[int]bool, len(s.data.Sets))
+	used := make(map[int]bool, len(s.data.Sets)+len(s.pendingPorts))
 	for _, set := range s.data.Sets {
 		used[set.Port] = true
+	}
+	for port := range s.pendingPorts {
+		used[port] = true
 	}
 	start := s.data.NextPort
 	if start < first || start > last {

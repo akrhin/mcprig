@@ -156,15 +156,16 @@ a read-only candidate ranked below 30 destructive hits is still found and rerank
 receives at most 30 read-only candidates, while the dense catalog fingerprint
 and cache stay over the whole catalog. A failure MUST keep the order computed
 so far: BM25F alone, or the fused list once dense ran. The dense query and
-deciding call SHALL share one 10 s budget per search, every network request
-capped at 8 s, bounded by the configurable `query_embed_timeout` and
-`rerank_timeout`; an absent, empty or `0s` value uses the 4 s default, a
-malformed or negative value MUST be refused as a validation error naming the
-field, and a value above the 8 s cap or 10 s budget MUST NOT extend the wait. A
-layer timeout — its own deadline or the network client's timeout
-(`net.Error.Timeout`) — MUST fall back to the order already computed, report
-that layer `unavailable` with a reason, and open no pause. The lexical catalog
-is outside it.
+deciding call SHALL share one 10 s budget per search that starts after the
+catalog is collected, every network request capped at 8 s, bounded by the
+configurable `query_embed_timeout` and `rerank_timeout`; an absent, empty or
+`0s` value uses the 4 s default, a malformed or negative value MUST be refused
+as a validation error naming the field, and a value above the 8 s cap or 10 s
+budget MUST NOT extend the wait. A layer timeout — its own deadline, the
+network client's timeout (`net.Error.Timeout`) or a timeout while reading the
+response body — MUST fall back to the order already computed, report that layer
+`unavailable` with a reason, and open no pause. The lexical catalog is outside
+it.
 
 #### Scenario: Read-only candidate below the top 30
 
@@ -230,8 +231,18 @@ MUST NOT be called and the layer MUST report `unavailable` with the stored
 reason; the other layer MUST keep working. A failed query embedding, a pick
 outside the pool and the empty-pool `skipped` state MUST NOT open a pause; a
 layer timeout (catalog warm-up, query embedding or rerank, including the
-network client's timeout) opens no pause either and a timed-out call is not
-repeated, so the next search calls the endpoint again.
+network client's timeout, including reading the response body) opens no pause
+either and a timed-out call is not
+repeated, so the next search calls the endpoint again. A timed-out catalog
+warm-up MUST end its warming state without opening a pause. Parallel catalog
+warm-ups MUST keep an outcome per catalog fingerprint (up to 8), so a timeout of
+one fingerprint ends its `warming` without a pause while a success of another
+does not hide its result or leave it `warming`.
+
+#### Scenario: Parallel warm outcomes stay separate
+
+- **WHEN** two catalog fingerprints warm concurrently and one times out while the other succeeds
+- **THEN** the timed-out fingerprint ends `warming` without a pause and the successful one reports ready, in either completion order
 
 #### Scenario: First failure
 
@@ -252,8 +263,10 @@ repeated, so the next search calls the endpoint again.
 
 Every answer item SHALL carry a ready `{server, command_name, parameters}` call.
 For a tool whose schema is known, `parameters` MUST hold a `<name>` placeholder
-for every required argument. A nested-set hit whose child `describe_commands`
-fails MUST still name the tool, with empty `parameters`.
+for every required argument. The nested `describe_commands` enrichment SHALL be
+bounded by the remaining pipeline budget; when that budget expires or a child
+`describe_commands` fails, the hit MUST still name the tool, with empty
+`parameters`.
 
 #### Scenario: Placeholders for required arguments
 

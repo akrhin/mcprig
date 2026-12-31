@@ -316,8 +316,11 @@ func fitFastMCPWrap(ctx context.Context, compact []byte, maxBytes int, ref, loca
 			if _, ok := replaceAt(v, d.path, repl); !ok {
 				continue
 			}
+			// sizeAt uses metaLen(returned+k): compute it before adding lo so
+			// the metadata length is not inflated by lo twice (map branch).
+			newSize := sizeAt(lo)
 			returned += lo
-			currentSize = sizeAt(lo)
+			currentSize = newSize
 		}
 		root, out, err := build(v)
 		if err != nil {

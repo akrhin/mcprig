@@ -10,8 +10,6 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-
-	"github.com/akrhin/mcprig/internal/config"
 )
 
 const (
@@ -232,7 +230,7 @@ func (m *Manager) invokeMany(ctx context.Context, req *mcp.CallToolRequest) (*mc
 	secrets := m.allSecrets()
 	for i := range out {
 		if !out[i].OK {
-			out[i].Error = config.ScrubSecrets(out[i].Error, secrets)
+			out[i].Error = scrubErrorText(out[i].Error, secrets)
 		}
 	}
 	res, err := jsonResult(out)
@@ -305,13 +303,9 @@ func parseManyCalls(raw []json.RawMessage) ([]manyCall, error) {
 	return calls, nil
 }
 
-// runManyCall executes one call and fills ans. A downstream isError counts as a
-// failed call, as it does in the counter. limit — предел, под которым вызов
+// runManyCallAt executes one call and fills ans. A downstream isError counts as
+// a failed call, as it does in the counter. limit — предел, под которым вызов
 // шёл: свой timeoutMs или requestTimeout набора, 0 — предела не было.
-func (m *Manager) runManyCall(ctx context.Context, label string, e *entry, rest string, c manyCall, limit, maxBytes int, ans *manyAnswer) error {
-	return m.runManyCallAt(ctx, ctx, label, e, rest, c, limit, maxBytes, ans, time.Now())
-}
-
 func (m *Manager) runManyCallAt(base, ctx context.Context, label string, e *entry, rest string, c manyCall, limit, maxBytes int, ans *manyAnswer, start time.Time) error {
 	// Снимок на весь вызов: перезагрузка может подменить конфиг посередине,
 	// а вызов должен проверяться по одному правилу, не по двум.
@@ -379,7 +373,7 @@ func (m *Manager) runManyCallAt(base, ctx context.Context, label string, e *entr
 	// Та же готовность, что у invoke_command: отказ считается в ans.Error и
 	// не тянет за собой соседние вызовы пачки.
 	if err := preflightError(srv.Name, c.CommandName, inputSchemaOf(tool), c.Parameters); err != nil {
-		scrubbed := errors.New(config.ScrubSecrets(err.Error(), m.allSecrets()))
+		scrubbed := errors.New(scrubErrorText(err.Error(), m.allSecrets()))
 		record("preflight", scrubbed)
 		return scrubbed
 	}
@@ -460,7 +454,21 @@ func (m *Manager) runManyNested(base, ctx context.Context, label string, e *entr
 			record(reason, wrapped)
 			return wrapped
 		}
-		qualified := m.observeNested(e, rest, descriptor)
+		qualified, err := m.observeNested(ctx, e, rest, descriptor)
+		if err != nil {
+			if budgetExpired(ctx, err) {
+				timeoutErr := m.callTimeoutError(ctx, limit, full, c.CommandName)
+				record("timeout", timeoutErr)
+				return timeoutErr
+			}
+			wrapped := fmt.Errorf("%s/%s: %w", full, c.CommandName, err)
+			if errors.Is(err, context.Canceled) || ctx.Err() == context.Canceled {
+				// Клиент оборвал запрос сам: это не отказ каталога/инструмента.
+				return wrapped
+			}
+			record("quarantine", wrapped)
+			return wrapped
+		}
 		if message, changed := m.quarantine(srv.Name, qualified); changed {
 			record("quarantine", errors.New(message))
 			ans.Result = quarantineResult(message)
@@ -474,7 +482,7 @@ func (m *Manager) runManyNested(base, ctx context.Context, label string, e *entr
 	}
 	if descriptor != nil {
 		if err := preflightError(full, c.CommandName, inputSchemaOf(descriptor), c.Parameters); err != nil {
-			scrubbed := errors.New(config.ScrubSecrets(err.Error(), m.allSecrets()))
+			scrubbed := errors.New(scrubErrorText(err.Error(), m.allSecrets()))
 			record("preflight", scrubbed)
 			return scrubbed
 		}
@@ -501,7 +509,7 @@ func (m *Manager) runManyNested(base, ctx context.Context, label string, e *entr
 		if startedTimeout(err) {
 			return m.callTimeoutError(ctx, limit, full, c.CommandName)
 		}
-		return errors.New(config.ScrubSecrets(fmt.Errorf("%s/%s: %w", full, c.CommandName, err).Error(), m.allSecrets()))
+		return errors.New(scrubErrorText(fmt.Errorf("%s/%s: %w", full, c.CommandName, err).Error(), m.allSecrets()))
 	}
 	if res == nil {
 		ans.OK = true

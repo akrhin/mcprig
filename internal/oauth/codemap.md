@@ -63,6 +63,14 @@ mutex.
 first 32 hex chars of `sha256(name + "\x00" + url)`, so renaming a set keeps its
 tokens. `Save`/`SaveClient` write the whole map atomically (`WriteNoSync`,
 `store.go:171`) and roll back in-memory state on error (`:122-129`, `:151-158`).
+`Store.SetWriteGuard` (`store.go:38-55`) wraps `Save`/`SaveClient` mutations
+under `Store.mu`; the panel installs a guard (`manager/oauth.go:252-262`) that
+holds the per-set lock and checks `Set.Instance` before writing, so a stale
+login after DELETE/CREATE returns no write (R8–R10; R9 adds the manager
+pre-`OpenStore` instance check and exercises the `SaveClient` guard from
+manager tests; R10 adds the manager atomic pending publish and keeps
+`OpenStore` in the manager per-set lock critical section; no production changes
+in this package in R9/R10).
 No fsync on purpose: the cache is recoverable by re-authorizing, and fsync on a
 loaded disk blows the Connect deadline around `NewTokenSource` (`:162-165`).
 `Load` treats a `null` token entry in `oauth.json` as no token (`store.go:109`),
@@ -99,10 +107,21 @@ logged as `[некорректный URL авторизации]`. `Options.Auth
 receives the full URL and returns a `Result` — how the panel accepts the
 redirect on its own public address.
 
+**Read-only validation.** `ValidateStore` (`store.go:107`) checks
+`oauth.json` and `oauth-clients.json` with the same `readJSON`/`decodeJSON`
+(`store.go:131`) readability and format rules as `OpenStore` (a missing file is
+normal; corrupt JSON or an unreadable file is an error), without creating or
+chmodding files and without printing values; `doctor` calls it per set.
 **Store protection uses the platform layer.** `OpenStore` calls
 `platform.ProtectDir(dir, 0700)` and `readJSON` re-applies `platform.ProtectFile`
 (DACL on Windows) on every load, so `oauth.json` and `oauth-clients.json` stay
 readable only by the owner.
+
+- **R4 safe validation error (2026-12-31).** `ValidateStore`/`validateStoreFile`
+  (`store.go:107,117`) validate with `json.Unmarshal` and return only
+  `oauth: повреждён файл <what> <path>: неверный формат JSON` on corruption,
+  never a raw decoder message or file value; `OpenStore`/`decodeJSON`
+  (`store.go:131`) keep the prior decoding behavior.
 
 ## Flow
 

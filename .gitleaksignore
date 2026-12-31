@@ -1,0 +1,4 @@
+# Тестовая заглушка token в p6_r8_s_test.go в коммите 28e638c (ложное
+# срабатывание generic-api-key на 3c7e9a1b5d2f4e6a8c0b1d3f5a7e9c2d; в коде
+# разбита на конкатенацию). Точный отпечаток одного коммита.
+28e638cea28fe9f8bd0219ce95f162a064af46bf:internal/mcpserver/p6_r8_s_test.go:generic-api-key:225

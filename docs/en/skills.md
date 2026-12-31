@@ -153,6 +153,8 @@ listed is removed. The name is the directory and cannot change after a create.
 Saving passes the same checks as the loader — 1–64 lowercase Unicode letters, numbers or non-consecutive hyphens, with no leading or trailing hyphen, a description
 of 1..1024 runes, at most 512 files including `SKILL.md`, at most 16 MiB in
 total, and a relative clean resource path inside the skill directory. The
+generated `SKILL.md` size is checked before any resource is decoded, so an
+oversized document is refused even with no resources. The
 request body is capped at 32 MiB because base64 inflates 16 MiB. `approve` is
 reserved by the approval route and cannot be a skill name. Creating an existing
 name is a conflict (409), editing or deleting an absent one is not found (404).
@@ -162,7 +164,11 @@ directory are different `404` messages (`каталог набора <id> не �
 `каталог скиллов <dir> не найден`).
 A path that would leave the set directory through a symlink is refused (409),
 and reading a skill for editing applies the same 512-file and 16 MiB limits
-(409). A running set is reloaded with SIGHUP and applies the change without a
+(409). A save whose resource paths cannot coexist with the existing skill tree
+(a new `a/b` under an existing file `a`, or a file where a directory already
+stands) is refused before anything is written with `409` and an explanatory
+message, while the same conflict inside the new set itself is `400`; the old
+files stay intact. A running set is reloaded with SIGHUP and applies the change without a
 restart; a stopped set picks it up on its next start.
 
 A save is not a cross-file transaction: files are written one at a time through

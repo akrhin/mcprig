@@ -109,6 +109,19 @@ request при `fail-on-severity: high`. Гейт Trivy и его пороги �
 Владелец или мейнтейнер обновляет базы, actions и тулчейн, ревьюит Go- и
 Docker-обновления Dependabot и проводит их через релизный процесс.
 
+## Дампы tool-out
+
+Усечённые ответы лежат в `<state>/sets/<id>/tool-out/` (или `<state>/tool-out/`
+для ручного `serve`/stdio): `<16 hex>.txt` (`0600`), `<16 hex>.owner` (`0600`,
+отпечаток клиента и токен дампа), а для полного сырого дампа `CallToolResult`
+(смешанный спил или сырой fallback) — sidecar `<16 hex>.raw` (`0600`) со
+значением `call_tool_result_v1`; у текстовых спилов `.raw` нет. HTTP
+`GET /tool-out/<name>` отдаёт этот тип заголовком
+`X-Mcprig-Dump-Kind: call_tool_result_v1`, а вложенное восстановление читает
+sidecar или заголовок, а не поле в теле. Sweep удаляет `.raw` вместе с дампом и
+подбирает осиротевшие `.raw`; `Usage` их не учитывает. Никогда не класть тип
+дампа в пользовательский JSON.
+
 ## Операции релиза и после релиза
 
 Следуйте [release.md](release.md) и [versioning.md](../versioning.md); эта

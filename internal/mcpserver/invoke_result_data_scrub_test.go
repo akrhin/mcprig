@@ -128,9 +128,8 @@ func TestEnvelopeDataScrubsOtherServerSecret(t *testing.T) {
 		if item["note"] != "prefix *** suffix" {
 			t.Fatalf("items[0].note = %q, ждали окружение с маской", item["note"])
 		}
-		count, ok := item["count"].(float64)
-		if !ok || count != 7 {
-			t.Fatalf("items[0].count = %T %v, ждали float64(7)", item["count"], item["count"])
+		if asInt(t, item["count"]) != 7 {
+			t.Fatalf("items[0].count = %T %v, ждали 7", item["count"], item["count"])
 		}
 		if item["ok"] != true {
 			t.Fatalf("items[0].ok = %#v", item["ok"])
@@ -201,8 +200,8 @@ func TestEnvelopeDataScrubsOtherServerSecret(t *testing.T) {
 		if data["token_value"] != "***" {
 			t.Fatalf("token_value = %#v, ждали ***", data["token_value"])
 		}
-		if n, ok := data["n"].(float64); !ok || n != 5 {
-			t.Fatalf("n = %T %v, ждали float64(5)", data["n"], data["n"])
+		if asInt(t, data["n"]) != 5 {
+			t.Fatalf("n = %T %v, ждали 5", data["n"], data["n"])
 		}
 	})
 }
@@ -308,13 +307,11 @@ func TestEnvelopeDataScrubPreservesUnchangedAndTruncationMarker(t *testing.T) {
 
 // TestEnvelopeTextJSONParsesBeforeScrub: JSON text is parsed from the raw
 // upstream text before text scrubbing, so a short secret matching a JSON
-// number token (1e21 in count and password) does not corrupt the parse;
-// data keeps the number and masks only the secret string, while text is
-// still masked. The exponent literal re-encodes as 1e+21 in the envelope
-// JSON, so the raw secret string itself never appears in content[0].text.
+// number token (1e21 in count and password) keeps a valid structure; data now
+// masks the numeric secret too ("***"), ratio stays exact, and secret text
+// never reaches either envelope.data or content[0].text.
 func TestEnvelopeTextJSONParsesBeforeScrub(t *testing.T) {
 	const numStr = "1e21"
-	const numFloat = float64(1e21)
 	srvA := stdio("alpha")
 	srvB := stdio("beta")
 	srvB.Env = map[string]string{"API_TOKEN": numStr}
@@ -364,14 +361,14 @@ func TestEnvelopeTextJSONParsesBeforeScrub(t *testing.T) {
 	if !ok || data == nil {
 		t.Fatalf("env.data не объект: %T %#v", env["data"], env["data"])
 	}
-	if count, ok := data["count"].(float64); !ok || count != numFloat {
-		t.Fatalf("data.count = %T %v, ждали float64(%v)", data["count"], data["count"], numFloat)
+	if data["count"] != "***" {
+		t.Fatalf("data.count = %T %v, ждали *** (числовой секрет замаскирован)", data["count"], data["count"])
 	}
 	if data["password"] != "***" {
 		t.Fatalf("data.password = %#v, ждали ***", data["password"])
 	}
-	if ratio, ok := data["ratio"].(float64); !ok || ratio != 2.5 {
-		t.Fatalf("data.ratio = %T %v, ждали float64(2.5)", data["ratio"], data["ratio"])
+	if ratio, ok := data["ratio"].(json.Number); !ok || ratio.String() != "2.5" {
+		t.Fatalf("data.ratio = %T %v, ждали json.Number(2.5)", data["ratio"], data["ratio"])
 	}
 	envText, ok := env["text"].(string)
 	if !ok || strings.Contains(envText, numStr) || !strings.Contains(envText, "***") {
@@ -382,9 +379,15 @@ func TestEnvelopeTextJSONParsesBeforeScrub(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal envelope: %v", err)
 	}
+	if strings.Contains(string(structuredJSON), numStr) {
+		t.Fatalf("data/structured envelope still carries numeric secret %s: %s", numStr, structuredJSON)
+	}
 	for _, got := range []string{contentText, string(structuredJSON)} {
-		if strings.Contains(got, numStr) || !strings.Contains(got, "***") {
-			t.Fatalf("текст конверта содержит секрет или без маски: %s", got)
+		if !strings.Contains(got, "***") {
+			t.Fatalf("текст конверта без маски: %s", got)
+		}
+		if strings.Contains(got, `"password":"`+numStr+`"`) || strings.Contains(got, `\"password\":\"`+numStr+`\"`) {
+			t.Fatalf("секрет в password не замаскирован: %s", got)
 		}
 	}
 }

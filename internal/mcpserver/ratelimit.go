@@ -114,7 +114,7 @@ func (m *Manager) refreshCatalogs(ctx context.Context, wanted bool, names []stri
 			continue
 		}
 		if m.mayRefresh(ctx, name) {
-			m.storeTools(e, nil)
+			_ = m.storeTools(ctx, e, nil)
 			continue
 		}
 		deferred = append(deferred, name)

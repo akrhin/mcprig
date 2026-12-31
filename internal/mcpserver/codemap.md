@@ -20,12 +20,12 @@ text with `IsError: true`, no `Error: ` prefix), secret-scrubbed `unknownServerE
 scrubbed partial-error maps, and `_meta.chainError` aggregation for nested child catalogs; `search_safety.go` —
 `read_only` filtering, safe-intent ranking, `no_match`
 hint and upstream tool hints; `search_corpus_cache.go` — the 15-minute raw catalog cache
-`searchCat` (`searchCatEntry`, `storeSearchCatalog`/`cachedSearchCatalogFor`/`invalidateSearchCatalog`/`searchCatalogFor`),
+`searchCat` (`searchCatEntry`, `storeSearchCatalog` (prunes expired snapshots under `searchCatMu` before writing)/`cachedSearchCatalogFor`/`invalidateSearchCatalog`/`searchCatalogFor`; its 15-minute TTL applies to persisted snapshots while a loaded server's catalog is invalidated live),
 the immutable BM25 corpus snapshot (`searchCorpusEntry`, `searchBM25Corpus`, `searchCorpusFingerprint`,
 `sortCatalogDocs`), `searchCorpusBuilds`, `nestedToolsFromCommands`/`nestedDocsFromTools`,
 `searchCatalogCacheTTL` = 15 min and read-only `markSearchChanged`; `suggest.go` — close-name suggestions for unknown servers and tools;
 `redact.go` — entry secret inventory and OAuth token history; `scrubSecrets`/`ScrubCallToolResult` delegate to
-`internal/redact`; `metadata_scrub.go` — masking of list/describe/search metadata, annotations and schemas (server,
+`internal/redact` (`scrubErrorText` `redact.go:171` uses JSON-aware `redact.Text`); `metadata_scrub.go` — masking of list/describe/search metadata, annotations and schemas (server,
 command, resource, prompt and nested fields; `json.Number`-safe schema values);
 `vectorcache.go` — the optional on-disk catalog-vector cache (gob, fingerprint key, month-old prune;
 written via `atomicfile.WriteNoSync`: 0600 file / 0700 dir, no fsync);
@@ -39,9 +39,53 @@ copied in — `truncated` from `_mcprig_truncated` or `[обрезано: `; wit
 inner result before wrapping, the envelope itself is not cut); `toolout.go` also has FastMCP structural cut
 (`truncateFastMCPTree`, wrapper `{"result":"<shrunk JSON>","_mcprig_truncated":…}`), `_meta["mcprig/tool-out"]`
 on text cuts (`original_bytes`, `kept_bytes`, `local_path` local clients only, `ref`; the raw fallback adds none,
-and `withoutToolOutMeta` strips an inner set's key on the boundary); `preflight.go` covers `q-f04` A
-(`additionalProperties: false` refuses unknown keys alone, open-schema case/`_`/`-` typos refuse with a hint,
-top-level `anyOf`/`oneOf`/`allOf` skip required/unknown/typo checks but keep type checks); `entry.go` has the
+and `withoutToolOutMeta` strips an inner set's key on the boundary); **R6/R7/R8 text/block scrubbing, shared-budget mixed cuts and nested restore (2026-12-31).** `envelopeResult`
+(`invoke_result.go:47`) scrubs `text`/`error` through `redact.Text` and
+non-text blocks through `redact.ContentList(nonText, secrets)` (`:61`);
+`entry.go` `callWithRetry` uses the whole-set inventory (`e.secretList()+m.allSecrets()`,
+`:1277`) and `scrubErrorText`; `invokemany.go` error fields use
+`scrubErrorText`. `truncateStructuredResult` (`toolout.go:181`) detects a
+mixed result (`nonTextContent`), spills the full raw `mcp.CallToolResult` JSON
+via `spillFullResult` (`:341`, `nonTextBytes` `:322`), and computes one shared
+`maxBytes` budget: `reserveBlocks` (`toolout.go:212-215`) reserves `nonTextSize`
+so `content[0]` is cut to `maxBytes - nonTextSize`, blocks append only when
+`len(content[0] JSON)+nonTextSize <= maxBytes`; `cutStructural` (`:236`) and
+`textFallbackCut` (`:259`) drive the attempt, and when the JSON-object root
+skeleton fits full `maxBytes` but not the reserved budget (`rootIsObject`
+`:267`), R8 retries `cutStructural(maxBytes, false)` (`:290-300`), preserving
+`StructuredContent` and leaving the attachment only in the dump; text fallback
+is used only when structure cannot fit full budget or root is not an object.
+R10: dump type is service metadata separate from the body; both full raw dump
+paths — mixed spill `spillFullResult` (`:346`) and raw fallback
+`truncateRawResult` (`:419`) — pass `kind: toolout.RawDumpKind` to the spill
+writer (`spillWriter.kind` `:662`, `createToolOut` `:738`), writing a
+`<name>.raw` sidecar containing `call_tool_result_v1` before `.owner`; text
+spills get no `.raw`, dump JSON is a plain `CallToolResult` with no marker
+field. Cleanup/abort removes `.raw` with `.txt`/`.owner`. Nested restore gets
+kind from the `.raw` sidecar (`readLocalNestedDumpKind` `:1079`) or HTTP
+`X-Mcprig-Dump-Kind` (`fetchNestedDumpKind` `:1164`, header `:1220`), never from
+user JSON; ordinary JSON with any old marker stays text. `restoreNestedAnswer`
+(`nested.go:767`) scans `TextContent` for `nestedCutRef` regardless of extra
+blocks, preserves `nonTextContent(res.Content)` on annotation and replacement
+paths (`:811,821,976,1326,1365`), and `nestedRawTextDump` (`nested.go:832`)
+requires the metadata kind `call_tool_result_v1` (sidecar/header, trailing-token
+EOF check, typed `StructuredContent` + non-text content) so a dump whose
+attachment existed only in the inner dump (including the
+small-`structuredContent` raw fallback path) restores typed and ordinary JSON
+text without that metadata stays text; `replaceStructuredResult`, `annotateStructuredCut` and
+`replaceResultText` keep delivered non-text blocks beside the text marker while
+`stripNestedSpillToken` removes inner `ref`/`?t=`. Expected warm outcome
+protection is read inside `c.mu` via `protectedWarmWantLocked`
+(`search.go:1142-1148`, test seam `warmWantReadHook` `:1140`) called by
+`publishVectors` (`:1133`) and `warmFailed` (`:1173`; lock order
+`c.mu -> warmMu`), so eviction and the protection snapshot are atomic.
+`preflight.go` covers `q-f04` A
+(`additionalProperties: false` refuses unknown keys alone unless the key matches a top-level
+`patternProperties` pattern — only the key name is matched, pattern schemas/required/nested objects are not
+checked, and a malformed pattern disables the unknown-key refusal; open-schema case/`_`/`-` typos refuse with
+a hint, top-level `anyOf`/`oneOf`/`allOf` skip required/unknown/typo checks but keep type checks;
+`paramsObject`/schema parsing use `json.Number` and reject trailing JSON, so the suggested call keeps integers
+above 2^53 exact); `entry.go` has the
 single `callCtx` budget (preparation — `resolveServer`, catalog/quarantine reads — + slot + call, `budgetExpired`,
 `remainingTimeoutMs`, `trimPartialSecretSuffix` for 4–7-byte secrets, `recordLocalRefusal` with 12 reasons);
 `schema.go` adds `changed` to `commandSchema` (`describe_commands` with `command_names`); `quarantine.go`/
@@ -374,7 +418,7 @@ single `callCtx` budget (preparation — `resolveServer`, catalog/quarantine rea
   (hand-run `serve`) returns no path and every manifest is allowed (`:59-64`).
   `lockSkill` (`:38`) reduces a `downstream.SkillManifest` to the hashed part —
   URI, name/description for the v1 canon and the whole `Frontmatter` map — and
-  `skillQuarantine` (`:54-147`) makes one `toollock.UpdateSkills` pass per
+  `skillQuarantine` (`:54-147`) makes one `toollock.UpdateSkills` pass per (now bounded internally by `defaultLockWait` 10 s; `m.lockMu` is still held)
   server. First sighting is approved (`approvedBy: "auto"`, `HashVersion: 2`,
   `:91-94`). MCP refusals use `skillQuarantineMessage` (`:37`, no shell command, ask an operator/owner);
   `toollock.SkillMessage` stays for the panel and CLI. A saved hash equal to the manifest's `SkillHashV1` is approval of
@@ -449,7 +493,8 @@ quarantine/lock-failure texts (`quarantine.go:228-243,354-364`), whose server/to
   `:826-834`) candidates and before rerank, so a read-only hit at rank 31+ is still found and rerank gets at
   most 30 read-only candidates (`search.go:279-291`); a final filter after merge/rerank before safe-intent
   ordering and `limit` (`search.go:317-322`) is a safety net, while the dense cache and catalog fingerprint
-  stay over the whole catalog. Reads each server's catalog
+  stay over the whole catalog. After restoring vectors from the disk cache, `denseHits` snapshots `docs`
+  under `m.searchVecs.mu` before launching warm, so a restart does not skip dense on stale local data. Reads each server's catalog
   through `serverTools` (`search.go:1673`,
   the same cached `toolsOf` path `commandsOf` uses), filters by `visibleNames` (`search.go:1696` — profile plus
   `permissions`, the `list_commands` pair), masks a copy of the catalog with `scrubCatalogDocs` (`search.go:234`,
@@ -462,9 +507,16 @@ quarantine/lock-failure texts (`quarantine.go:228-243,354-364`), whose server/to
   `unavailable` with its reason, never a silent gap, and both that reason and the server name are masked with
   the set's secrets (`config.ScrubSecrets`). Final hits are masked with `scrubSearchHits` (`search.go:338`,
   `metadata_scrub.go:212`) after nested placeholders are filled.
-  Above the lexical score sits the optional `search` pipeline (`search.go:256-359`) under a 10 s deadline
-  (`searchBudget`, `search.go:52`) and an 8 s cap on every network request (`searchNetTimeout`, `search.go:46`,
-  the `searchHTTP` client timeout): `denseHits` (`search.go:882`, `readOnly` filters before its top slice)
+  Above the lexical score sits the optional `search` pipeline (`search.go:256-359`) under a 10 s budget
+  (`searchBudget`, `search.go:88`) created after catalog collection (`pipeCtx`, `search.go:393`) and an 8 s cap
+  on every network request (`searchNetTimeout`, `search.go:46`, the `searchHTTP` client timeout): air cold
+  catalog keeps its own `searchCatalogBudget` 4 s (`collectCtx`) and nested `root/child` path resolution runs
+  under that budget; nested `describe_commands` enrichment runs under the remaining `pipeCtx` and expiry keeps
+  ready hits with pending entries (`readyCall`); a body read timeout from `bodyBytes` (`search.go:1274`) is
+  propagated and classified by `layerErrKind` as a timeout (no rerank/warm pause), and a timed-out catalog
+  warm-up clears `warming` (`warmFailed`) without opening a pause. A caller cancellation is not cached as a
+  nested-set failure (`callerAborted` `nested.go:382-391`: caller cancel or past caller deadline is uncached, while the set's own 3 s `nestedInventoryTimeout` `nested.go:50` is a cached set fault), and a running fingerprint's background warm is not
+  launched twice (`!c.warming[fingerprint]`): `denseHits` (`search.go:882`, `readOnly` filters before its top slice)
   embeds the query within
   `search.query_embed_timeout` (4 s default, `QueryEmbedTimeoutDuration`; a layer timeout — its own deadline or
   the network client's `net.Error.Timeout`, classified by `layerTimeoutError`/`layerErrKind` `search.go:720,594`
@@ -497,7 +549,8 @@ quarantine/lock-failure texts (`quarantine.go:228-243,354-364`), whose server/to
   unload still answers from a valid snapshot without dialing), the cached BM25 corpus fingerprint (stable
   `(server, command_name, description)` order) with `searchCorpusBuilds`, the cold collection budget
   `searchCatalogBudget` = 4 s with `index_complete: false`/sorted `pending_servers` (explicit errors including a
-  server's own `requestTimeout` stay in `unavailable`), the fixed Russian word-form table with `synonymBoost` 0.4
+  server's own `requestTimeout` stay in `unavailable`; the budget wraps nested path resolution too),
+  expired `searchCat` snapshots are pruned on every store, the fixed Russian word-form table with `synonymBoost` 0.4
   (`score_kind` stays `bm25`, `score == score_raw`), and read-only `changed: true` (`markSearchChanged`, raw
   descriptor before scrubbing, nested unmarked with a healthy lock, unreadable lock marks every final hit).
   A nested path is indexed through the set's children (`indexNestedSet` `search.go:1363`, `indexNestedPath`
@@ -570,7 +623,9 @@ quarantine/lock-failure texts (`quarantine.go:228-243,354-364`), whose server/to
   (`callCtxFor`, `budgetExpired`, `remainingTimeoutMs`); early validation runs before the budget, an expired
   preparation budget sends no `tools/call`, a client `context.Canceled` does not mark a refusal, local refusals go to
   Stats/raw through `recordLocalRefusal` (12 reasons, `trimPartialSecretSuffix`, `CleanLabel`) and the answer names
-  the limit actually used in `_meta.timeoutMs` (`withTimeoutMeta` `result.go:385`).
+  the limit actually used in `_meta.timeoutMs` (`withTimeoutMeta` `result.go:385`); `timeoutErrorResult`
+  (`entry.go:1417`) adds `_meta.timeoutMs` to real timeouts and to pre-call `timeout`/`slot_timeout` refusals
+  when a limit applies (other pre-call refusals carry none).
   `envelope: true` returns a stable envelope: after `strictArgs` and the boolean check, `envelopeResult`
   (`invoke_result.go:48`) wraps every exit via a defer (pre-defer `strictArgs`/non-boolean `envelope` errors stay
   bare `isError` without `StructuredContent`; a nil result from an internal failure such as `truncateResult`
@@ -579,6 +634,8 @@ quarantine/lock-failure texts (`quarantine.go:228-243,354-364`), whose server/to
   `wantEnvelope` (`invoke_result.go:25`) accepts only a JSON boolean (absent/null/false = off, anything else is an
   argument error); `data` is `StructuredContent` with FastMCP's single `{"result":"<json>"}` unwrapped when the
   string parses to an object/array, else parsed JSON text, else absent (only `envelope.data` unwraps FastMCP);
+  `decodeNestedStructuredDump` (`nested.go:871`) decodes with `json.Number` and rejects a trailing second value,
+  so integers above 2^53 stay exact;
   `truncated` mirrors `_mcprig_truncated` or the `[обрезано: ` marker in `text` (`envelopeData`
   `invoke_result.go:121`, `hasTruncatedMarker` `invoke_result.go:172`), including a cut text `Content` beside a
   fitting small `structuredContent` that stays in `data`; `text` and `error` are scrubbed with `allSecrets`
@@ -671,7 +728,12 @@ dump `decodeNestedStructuredDump` (`nested.go:865`, `UseNumber`) and `replaceStr
 rebuild `StructuredContent` plus compact `Content`, preserving `IsError`/`Meta` and dropping the inner header;
 structured without metadata returns as-is. Text-only answers stay text-only: the old format (`nestedCutRef`
 `nested.go:876`: `_truncated`, last array element, or raw suffix) restores text through `replaceResultText`
-(`nested.go:1265`). `local_path` is never read — only `ref` is followed. Then `readNestedDump` (`nested.go:943`) takes
+(`nested.go:1365`); a text-fallback dump whose metadata kind is `call_tool_result_v1` is
+restored as a typed result by `nestedRawTextDump` (`nested.go:832`), even when the intermediate wire had no
+non-text blocks (attachment only in the inner dump); ordinary JSON text without that metadata stays text (including
+any old marker), and already
+delivered non-text blocks are kept on every annotation/replacement path (only the text marker and inner
+`ref`/`?t=` are replaced when the dump is unavailable). `local_path` is never read — only `ref` is followed. Then `readNestedDump` (`nested.go:943`) takes
 either an absolute `http(s)://…/tool-out/…` URL or the legacy relative `/tool-out/…` form, with the dump as the last
 path segment — the new `/tool-out/<set>/<name>` and the old `/tool-out/<name>` both pass (`dumpFromPath` `nested.go:966`;
 the marker host is not trusted: the HTTP read still goes to the configured host), with `dumpToken` (`nested.go:977`)
@@ -688,8 +750,9 @@ accepts the legacy path), and on failure keeps the cut answer with `annotateNest
 `annotateStructuredCut` (`nested.go:1229`) adds `note` inside `_mcprig_truncated` only for a map `StructuredContent`
 carrying that map; it clones root and metadata (the original result is not mutated), preserves the numeric
 metadata fields, drops the inner `local_path`/`ref` (useless and not to leak the inner host path/`?t=` token) and
-re-serialises `Content` to compact JSON equal to `StructuredContent`. Text-only answers and non-map
-structured results are never turned into a map; for old text answers `annotateNestedCut` strips ALL `?t=<token>`
+re-serialises the text `Content` to compact JSON equal to `StructuredContent`, appending preserved non-text blocks.
+Text-only answers and non-map structured results are never turned into a map (delivered non-text blocks stay beside
+the annotated text); for old text answers `annotateNestedCut` strips ALL `?t=<token>`
 occurrences with `stripNestedSpillToken` (`nested.go:1204`) and appends a text note that promises only that the
 token was removed (path/marker may remain; no "указатель убран" claim); branch C (`restoreNestedAnswer`,
 `nested.go:748`) also strips `?t=` from its text and uses the same honest note. The panel
@@ -698,7 +761,10 @@ directories the dump is absent from both roots and restoration degrades to the n
 transport error is redacted against the tokenless URL, so the failed restore's error text does not repeat the token;
 the ordinary marker in the answer still carries its own `?t=` by design. OAuth credentials are not
 replayed there, so an OAuth-only `/tool-out` degrades with the note. Inventory (`list_servers` with
-`probe:false`) is cached 60 s, errors 15 s, one read bounded by 3 s (`nested.go:264-376`). The path surfaces:
+`probe:false`) is cached 60 s, errors 15 s, one read bounded by 3 s (`nested.go:264-376`;
+`nestedInventoryTimeout` is a package-var test seam, `nested.go:50`); a read
+aborted by the caller is not cached, while the set's own 3 s timeout is a set
+error cached for 15 s (`callerAborted`, `nested.go:382-391`). The path surfaces:
 `listServers` → `expandServers` (`entry.go:594`, `entry.go:594`), `nestedRows` (`nested.go:428`), `nestedInfo`
 (`nested.go:506`, `kind`/`chain` and `_meta.chainError`); `listCommands` → `commandsForDetail` (`result.go:178`,
 `result.go:178`) → `nestedCommands` (`nested.go:540`) and `_meta.chain`; `describeCommands` → `describeNested`
@@ -712,6 +778,24 @@ matrix: `nestedHealth` (`nested.go:87`) turns unknown/old `unknown:true` rows in
 `indexNestedSet`/`indexNestedPath`/`indexNestedChildren` (`search.go:1466/1108/1132`), `completeNestedCalls`
 (`search.go:1599`). Limits: 8 servers per level, 2000 documents per set, two nested levels; `nestedDepth` (`nested.go:114`)
 enforces `depth` 1..2.
+
+- **R4 redaction, envelope, preflight and warm outcomes (2026-12-31).**
+  `internal/redact` masks JSON numbers whose literal matches a secret
+  (`maskNumeric`/`maskNumberText`, `redact.go:362,415`) to `"***"` keeping
+  JSON valid; non-secret numbers stay exact via `json.Number`. `envelopeResult`
+  (`invoke_result.go:48`) keeps `content[0]` as the JSON envelope, preserves
+  non-text MCP blocks after it (`nonTextContent`) and adds `non_text_blocks`
+  only when present. `preflight.go` accepts required `const: null` (`propertyAllowsNull`
+  checks `const` first, wrong value refused in `paramTypeIssues`) and
+  `declaredParamKey` keeps `patternProperties`-matched keys in the hint.
+  `resourcesOf`/`promptsOf` (`resources.go:444,482`) reject nil elements as
+  local server errors. `skillQuarantine` (`skills_quarantine.go:76`) takes ctx
+  and waits with `UpdateSkillsContext` without holding `m.lockMu`; `observe`/`observeNested`
+  (`quarantine.go:49,144`) classify caller cancellation. Warm outcomes live per
+  fingerprint in `embCache.outcomes` (cap 8, `warmOutcome`,
+  `search.go:624-672`) consumed by `refreshVectors` (`warm.go:324`);
+  `runManyCallAt` (`invokemany.go:311`) is the production path (test-only
+  wrapper removed); `DenyReasonFor` dropped an unused argument (rules unchanged).
 
 ## Flow
 
@@ -772,7 +856,9 @@ and back.
    before `. Вызов:`); in open schemas an exact case/`_`/`-` typo of exactly one declared property fails with a
    hint (`неизвестный параметр ...`) and a `<name>` placeholder, while other extras pass through; top-level
    `anyOf`/`oneOf`/`allOf` skips flat `required`, unknown-key and typo checks but keeps type checks; names are
-   checked against `properties`/`required` only (`patternProperties` ignored). The refusal is scrubbed with `m.allSecrets()`
+   checked against `properties`, `required` and top-level `patternProperties` (`schemaPatterns`
+   `preflight.go:329`: matching keys pass under `additionalProperties: false`, only top-level names are matched,
+   malformed patterns disable the unknown-key refusal; `unknownParamNames` `preflight.go:304`). The refusal is scrubbed with `m.allSecrets()`
    before `errResult`: local `entry.go:813-814`, nested `entry.go:891-892`, `invoke_many` local/nested
    `invokemany.go:278-279`, `:341-342`; the same scrub covers the `resolveServer`/`toolForCall` errors
    (`entry.go:774,793`) and the nested `nestedTool` error (`entry.go:880`), so a server, tool or required name
@@ -867,7 +953,7 @@ and back.
 A path (`server: "<set>/<server>"`) leaves the local `callWithRetry` out: after step 6 `invokeNested`
 (`entry.go:859`) resolves the child, checks the two-layer policy, reads the descriptor lazily for the lock, and calls
 the inner `invoke_command` once (`nestedCall` `nested.go:220`); the inner set runs its own steps 1–10. The outer level
-then restores an answer the inner set truncated (`restoreNestedAnswer` `entry.go:918` → `nested.go:748` using only a full `_mcprig_truncated` marker in map `StructuredContent`, old text marker as text, never `local_path`), truncates
+then restores an answer the inner set truncated (`restoreNestedAnswer` `entry.go:918` → `nested.go:767`: a full `_mcprig_truncated` marker in map `StructuredContent`, raw mixed structural dump, old text marker as text, or a raw mixed text-fallback dump as a typed result; never `local_path`), keeping already delivered non-text blocks, truncates
 it with its own `maxBytes` and stamps its own `_meta.timeoutMs`, having passed the remaining timeout inward. Steps
 9–10 still apply at the outer level, and the counter carries the full path.
 
@@ -881,7 +967,7 @@ Internal packages: `internal/config` (`Config`, `Server`, `Permissions`, `Profil
 `srv.Secrets()`, `Server.Expose`, `Server.CallTimeout()`); `internal/downstream` (`Connector`, `EnvFor`, and the
 `OnSandboxApplied`/`OnSandboxFallback`/`OnToolsChanged` hooks installed in `New` (`manager.go:191`; hook bodies at lines 222–241));
 `internal/stats` (`Recorder`, `ClientKey`, `ClientAddr`, `ClientFrom`, `ServiceCall`, `Schema`, `TokensOf`,
-`RecordThrottled`); `internal/toollock` (`Update`, `Read`, `ReadFile`, `Hash`, `Key`, `Message`); `internal/toolout`
+`RecordThrottled`); `internal/toollock` (`UpdateContext`/`UpdateSkillsContext` with `defaultLockWait` 10 s wrappers for legacy `Update`/`UpdateSkills`, `Read`, `ReadFile`, `Hash`, `Key`, `Message`; `observe`/`updateDoc` take the call context and never proceed without a lock); `internal/toolout`
 (`Dir`, `Base`, `AnonymousOwner`, `OwnerPath`); `internal/redact` (`CallToolResult`, `Content`, `ContentList`,
 `Meta`, `ResourceContents`, `Structured`, `SchemaValues`). Tests `metadata_redact_test.go` pin metadata masking
 on list/describe/search/resource/prompt surfaces; `secrets_scrub_integrity_test.go` pins the scrub through

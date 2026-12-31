@@ -40,7 +40,7 @@ func TestDenseHitsReportsWarming(t *testing.T) {
 
 	fp := denseFingerprint(sc, catalog)
 	m.searchVecs.mu.Lock()
-	m.searchVecs.warming = fp
+	m.searchVecs.warming = map[string]bool{fp: true}
 	m.searchVecs.mu.Unlock()
 
 	if _, err := m.denseHits(context.Background(), sc, catalog, "find symbol", 5, false); !errors.Is(err, errDenseWarming) {

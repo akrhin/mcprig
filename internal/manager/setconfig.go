@@ -1,6 +1,7 @@
 package manager
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/akrhin/mcprig/internal/atomicfile"
 	"github.com/akrhin/mcprig/internal/config"
@@ -229,10 +231,49 @@ func keyProfiles(keys []registry.Key) map[string]string {
 	return out
 }
 
+// setConfigLockWait — предел ожидания межпроцессного замка карантина для
+// WriteSetConfig без контекста вызывающего: тот же порядок, что у
+// toollock.defaultLockWait, чтобы старые вызовы не висели вечно.
+const setConfigLockWait = 10 * time.Second
+
+// lockWaitCeiling — локальный потолок ожидания межпроцессного замка в
+// pruneLock: даже контекст без дедлайна (автостарт, фон) не ждёт чужой
+// держатель вечно, и замок набора отпускается за конечное время.
+const defaultLockWaitCeiling = 10 * time.Second
+
+// var — шов тестов: укорачивает потолок, не меняя продакшн-значение.
+var lockWaitCeiling = defaultLockWaitCeiling
+
+func effectiveLockWaitCeiling() time.Duration {
+	if lockWaitCeiling <= 0 {
+		return defaultLockWaitCeiling
+	}
+	return lockWaitCeiling
+}
+
+// operationTimeout — верхняя граница операции менеджера с замками набора:
+// ожидание внешнего замка плюс штатный бюджет готовности набора.
+func operationTimeout() time.Duration {
+	return effectiveLockWaitCeiling() + readyBudget
+}
+
 // WriteSetConfig пишет <dataDir>/sets/<id>/servers.json атомарно, 0600.
 // Ошибка после rename (durability) возвращается явно вместе с путём: файл уже
 // заменён, и вызывающий не должен считать конфигурацию незаписанной.
 func WriteSetConfig(dataDir, id string, body []byte) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), setConfigLockWait)
+	defer cancel()
+	return WriteSetConfigContext(ctx, dataDir, id, body)
+}
+
+// WriteSetConfigContext — WriteSetConfig с контекстом ожидания замков
+// карантина. Отмена до записи не трогает servers.json; отмена после rename
+// (включая ожидание замка pruneLock) возвращает CommittedError с путём и
+// причиной: конфигурация уже записана, откатывать её нельзя.
+func WriteSetConfigContext(ctx context.Context, dataDir, id string, body []byte) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	dir, err := safepath.Join(dataDir, "sets", id)
 	if err != nil {
 		return "", fmt.Errorf("каталог набора %s: %w", id, err)
@@ -248,17 +289,29 @@ func WriteSetConfig(dataDir, id string, body []byte) (string, error) {
 		if !atomicfile.Committed(err) {
 			return "", err
 		}
-		pruneLock(dataDir, id, body)
+		if perr := pruneLock(ctx, dataDir, id, body); perr != nil {
+			return path, &atomicfile.CommittedError{Err: fmt.Errorf("servers.json записан, но durability не подтверждена и карантин не очищен: %w; %w", err, perr)}
+		}
 		return path, fmt.Errorf("servers.json записан, но durability не подтверждена: %w", err)
 	}
-	pruneLock(dataDir, id, body)
+	if perr := pruneLock(ctx, dataDir, id, body); perr != nil {
+		return path, &atomicfile.CommittedError{Err: fmt.Errorf("servers.json записан, но карантин не очищен: %w", perr)}
+	}
 	return path, nil
 }
 
 // pruneLock снимает записи карантина у серверов, которых в наборе больше нет:
 // файл лежит в каталоге набора, и сам он не уменьшится. То же для скиллов:
-// одобрения переживают правку набора, но уходят вместе с сервером.
-func pruneLock(dataDir, id string, body []byte) {
+// одобрения переживают правку набора, но уходят вместе с сервером. Контекст
+// ограничивает ожидание межпроцессных замков; при отмене возвращается ошибка,
+// чтобы не продолжать без обязательного замка.
+func pruneLock(ctx context.Context, dataDir, id string, body []byte) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, effectiveLockWaitCeiling())
+	defer cancel()
+
 	var cfg struct {
 		Servers []struct {
 			Name string `json:"name"`
@@ -266,13 +319,22 @@ func pruneLock(dataDir, id string, body []byte) {
 	}
 	if err := json.Unmarshal(body, &cfg); err != nil {
 		slog.Warn("карантин не очищен: конфигурация набора не разобрана", "set", safelog.Value(id), "err", safelog.Value(err.Error()))
-		return
+		return nil
 	}
 	keep := make(map[string]bool, len(cfg.Servers))
 	for _, srv := range cfg.Servers {
 		keep[srv.Name] = true
 	}
-	if err := toollock.Update(toollock.Path(dataDir, id), func(lock *toollock.File) bool {
+	waitAbort := func() error {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
+		if wErr := waitCtx.Err(); wErr != nil {
+			return wErr
+		}
+		return nil
+	}
+	if err := toollock.UpdateContext(waitCtx, toollock.Path(dataDir, id), func(lock *toollock.File) bool {
 		dirty := false
 		for key := range lock.Tools {
 			if server, _ := toollock.Split(key); !keep[server] {
@@ -283,8 +345,14 @@ func pruneLock(dataDir, id string, body []byte) {
 		return dirty
 	}); err != nil {
 		slog.Warn("карантин инструментов не очищен", "set", safelog.Value(id), "err", safelog.Value(err.Error()))
+		if ferr := waitAbort(); ferr != nil {
+			return fmt.Errorf("ожидание замка инструментов: %w", ferr)
+		}
 	}
-	if err := toollock.UpdateSkills(toollock.SkillsPath(dataDir, id), func(lock *toollock.SkillFile) bool {
+	if err := waitAbort(); err != nil {
+		return fmt.Errorf("ожидание замка скиллов: %w", err)
+	}
+	if err := toollock.UpdateSkillsContext(waitCtx, toollock.SkillsPath(dataDir, id), func(lock *toollock.SkillFile) bool {
 		dirty := false
 		for key := range lock.Skills {
 			if server, _ := toollock.Split(key); !keep[server] {
@@ -295,7 +363,14 @@ func pruneLock(dataDir, id string, body []byte) {
 		return dirty
 	}); err != nil {
 		slog.Warn("карантин скиллов не очищен", "set", safelog.Value(id), "err", safelog.Value(err.Error()))
+		if ferr := waitAbort(); ferr != nil {
+			return fmt.Errorf("ожидание замка скиллов: %w", ferr)
+		}
 	}
+	if err := waitAbort(); err != nil {
+		return fmt.Errorf("ожидание замка скиллов: %w", err)
+	}
+	return nil
 }
 
 // LogPath — <dataDir>/sets/<id>/mcprig.log.
@@ -508,6 +583,44 @@ func expandServer(srv *config.Server, sec *Secrets) *config.Server {
 	return cp
 }
 
+// reloadHiddenDetails — контролируемая причина вместо сырого текста,
+// когда в снимке есть ${VAR}, которого нет в локальном кэше/env.json/окружении:
+// без значения маскировать диагностику безопасно нельзя, а ждать OpenBao
+// после дедлайна reload запрещено.
+const reloadHiddenDetails = "детали ошибки скрыты: секреты набора недоступны без OpenBao"
+
+// expandServerCached — expandServer для маскировки без сетевых обращений:
+// раскрывает только локальные и уже закэшированные значения. complete=false,
+// если хотя бы одна неслужебная ссылка ${VAR} неизвестна.
+func expandServerCached(srv *config.Server, sec *Secrets) (*config.Server, bool) {
+	vals := map[string]secretValue{}
+	var resolved []string
+	complete := true
+	names := serverValueRefs(srv)
+	var got []secretValue
+	if sec != nil {
+		got, complete = sec.ResolveCached(names)
+	} else {
+		got = make([]secretValue, len(names))
+		for _, name := range names {
+			if !reservedSecret(name) {
+				complete = false
+			}
+		}
+	}
+	for i, v := range got {
+		vals[names[i]] = v
+		resolved = append(resolved, v.value)
+	}
+	lookup := func(name string) (string, bool) {
+		v := vals[name]
+		return v.value, v.source != ""
+	}
+	cp := srv.PrepareForConnect(lookup)
+	cp.SetRefSecrets(resolved)
+	return cp, complete
+}
+
 // setSecrets — секреты всех серверов набора в раскрытом виде: свободный текст
 // лога может процитировать ключ не только своего сервера.
 func (m *Manager) setSecrets(set *registry.Set) []string {
@@ -518,6 +631,28 @@ func (m *Manager) setSecrets(set *registry.Set) []string {
 		}
 	}
 	return out
+}
+
+// setSecretsFromServers — инвентарь секретов по уже полученному снимку
+// реестра без Store.mu и без OpenBao: только активный кэш/env.json/окружение.
+// complete=false запрещает отдавать сырой текст диагностики.
+func (m *Manager) setSecretsFromServers(set *registry.Set, servers []registry.Server) ([]string, bool) {
+	byName := make(map[string]registry.Server, len(servers))
+	for i := range servers {
+		byName[servers[i].Name] = servers[i]
+	}
+	out := make([]string, 0, len(set.Servers))
+	complete := true
+	for _, name := range set.Servers {
+		if srv := byName[name]; srv != nil {
+			expanded, ok := expandServerCached(srv, m.sec)
+			if !ok {
+				complete = false
+			}
+			out = append(out, panelServerSecrets(expanded, m.opts.DataDir, []*registry.Set{set})...)
+		}
+	}
+	return out, complete
 }
 
 func mentions(line, name string) bool {

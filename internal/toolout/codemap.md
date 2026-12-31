@@ -5,7 +5,7 @@
 Owns the `tool-out` directory: where truncated answers are saved, how long they
 live, and the sweep (`toolout.go:1-2`). **It does not truncate** — the cut lives
 in `internal/mcpserver/toolout.go`; this package supplies the directory, the
-`.owner` sidecar and the retention policy.
+`.owner` and `.raw` sidecars and the retention policy.
 
 **Why the names coincide.** `toolout` here and `toolout.go` there are both about
 the same `tool-out` directory: this package ages the files out, that file writes
@@ -47,8 +47,10 @@ instead.
   group/other (`securePerm`), returning the `EvalSymlinks` path.
 - **Sweep** (`Sweep` → `sweepDir`, `:169-182`, `:265-348`): skip dirs and
   non-regular or foreign-owned files (Lstat, never follow a symlink, `:293-303`);
-  `*.owner` without its `.txt` is removed (`:304-316`, sidecars die with their
-  dump); files older than `TTL` go with their `.owner` (`:320-327`); over `Max`,
+  `*.owner` or `*.raw` without its `.txt` is removed (`:304-316`, sidecars die
+  with their dump; R10 adds orphan `.raw` sweep); files older than `TTL` go
+  with their `.owner`/`.raw` (`:320-327`, `RawPath` `:54`,
+  `RawDumpKind` `:57`, `DumpKindHeader` `:61`); over `Max`,
   oldest first but nothing younger than `minAge` — a client may still be about
   to read it (`:328-340`). A read failure of a supervised set's `tool-out` and a
   failed removal (through the seams `readDirHook` `:263` = `os.ReadDir` and
@@ -61,15 +63,16 @@ instead.
 - **Run** (`:350-369`) sweeps immediately then on a ticker (`Interval` when
   `<= 0`), logs removals, closes the channel on exit. **Usage** (`:383-406`) sums
   size/count across `dirs(base)` and returns the oldest mtime; `fs.ErrNotExist`
-  when there is no `tool-out`.
+  when there is no `tool-out`; `.raw` sidecars are ignored in the count/size.
 - **The cut itself** (`internal/mcpserver/toolout.go`): `defaultMaxBytes = 32768` (`:41`),
   `maxAllowedBytes = 1048576` (`:43`). `truncateResult` (`:70-81`) dispatches structuredContent / text-only / raw.
   With `structuredContent`, the cap bounds the compact JSON of the returned `structuredContent`: if it fits and
   text `Content` is larger, only the text is cut (`truncateTextAnswer` `:215`) with the original `StructuredContent`
   kept and the full original text in the dump; non-text `Content` goes to the raw envelope fallback. If the compact
   structuredContent exceeds the cap, the full compact JSON streams to a dump (`spillWriter` `:461`,
-  `<16 hex>.txt`, `0600`, `O_EXCL`, `.owner` fingerprint plus per-dump token written before the body, `createToolOut`
-  `:539`, `filepath.Abs` for local paths) and `truncateStructuredTree` (`toolout_truncate.go:44`) either shrinks array
+  `<16 hex>.txt`, `0600`, `O_EXCL`, `.owner` fingerprint plus per-dump token and for full raw `CallToolResult`
+  dumps a `.raw` sidecar `call_tool_result_v1` written before `.owner` (`.owner` is the publication point);
+  text spills get no `.raw`; `createToolOut` `:539`, `filepath.Abs` for local paths) and `truncateStructuredTree` (`toolout_truncate.go:44`) either shrinks array
   lengths incrementally (`fitIncremental` `:169`, exact fallback `:69`) with the `_mcprig_truncated` header
   (`original_bytes`, `returned_items`, `total_items`, `ref`, local `local_path`) or returns `ok=false` for a non-map
   root / non-fitting skeleton, in which case the caller answers text-only (`StructuredContent` nil) from the compact
@@ -91,8 +94,8 @@ Freed}, error)`; `Run(ctx, base, cfg, interval, log) → <-chan struct{}`;
 - `cmd/mcprig/main.go:254-275` (`startToolout`) sweeps in stdio mode;
   `internal/manager/api.go:387-393` sweeps for the panel and its sets;
   `cmd/mcprig/doctor.go:602-613` prints the `tool-out:` line.
-- `internal/mcpserver/toolout.go` writes dumps into `toolout.Dir` + `.owner`
+- `internal/mcpserver/toolout.go` writes dumps into `toolout.Dir` + `.owner`/`.raw`
   after `toolout.EnsureDir`; `internal/httplisten/httplisten.go` reads them
-  back; `internal/manager/setconfig.go:51-57,128-129` ties export lifetime to the
+  back (serving `X-Mcprig-Dump-Kind` from `.raw`); `internal/manager/setconfig.go:51-57,128-129` ties export lifetime to the
   same TTL.
 - External: filesystem only (`os.ReadDir`, `os.Lstat`, `os.Remove`, `os.MkdirAll`).

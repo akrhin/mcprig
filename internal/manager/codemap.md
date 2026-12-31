@@ -69,7 +69,13 @@ decides whether a running set is reloaded, restarted or left alone.
   `ui.go:351` template) instead of a bare Not Found (`loginOffTexts` EN/RU).
   `handleLoginPage`/`handleLogin` check the HTTP method before `loginEnabled()`
   (`api.go:661,687`): proxy-only `GET /login` gets that `404` explanation,
-  `POST`/`PUT /login` get `405`.
+  `POST`/`PUT /login` get `405`. The page CSP allows one static script by
+  sha256 hash (`loginScript`/`loginScriptHash`, `ui.go:16-23`) that copies the
+  fragment into hidden `next`; `safeNext`/`loginNext` (`ui.go:28,50`) accept
+  only a local absolute path (default `/`) and a successful form POST answers
+  `303` there. `apiState` returns `authMode` (`api.go:1215`); `POST /api/logout`
+  is POST-only and clears the session/cookie under the usual cookie `Origin`
+  check.
   A `MCPRIG_PROXY_SECRET` shorter than 32 characters logs a warning at
   `New` (`api.go:166`) but does not refuse the start
   (`TestPhase7ShortProxySecretWarnsAndStarts`; owner decision 2026-12-16,
@@ -103,8 +109,10 @@ decides whether a running set is reloaded, restarted or left alone.
   `Origin: null` only without a session cookie and demands JSON bodies;
   `hostAllowed` (`api.go:1078`) is `httplisten.HostAllowed` (empty = loopback).
 - **Supervisor: one state machine per set.** `Runtime` (`runtime.go:104`) keeps
-  `procs`, `rings`, `locks`, `nonces`; a per-set lock serialises start/stop/
-  restart/reload (`setLock`, `runtime.go:168`; exported `SetLock` `runtime.go:181`),
+  `procs`, `rings`, `locks`, `nonces` and `gens` (per-id process generation); a
+  per-set lock serialises start/stop/restart/reload and delete/recreate
+  (`setLock` refcounted, `runtime.go:182-211`; exported `SetLock`
+  `runtime.go:215`),
   each child's attributes, signals and process tree go through `internal/platform`:
   on Unix `platform.ChildAttr()` sets `Setpgid` (plus `Pdeathsig: SIGTERM` on
   Linux as a backstop) and the parent also holds a pipe watchdog passed to the
@@ -122,22 +130,33 @@ decides whether a running set is reloaded, restarted or left alone.
   retry resumes the file.
   `Logs` returns `([]string, error)` (`runtime.go:1151`): an unreadable file is an
   error, a missing one is an empty tail; `ServerLogs` (`runtime.go:1238`) logs that
-  error and still returns the matching set lines. `Forget` (`runtime.go:186`)
-  drops the proc, ring, lock and nonce of a deleted set, so a new set with the
-  same name starts clean. Rotation failures and the stale-fd ceiling are pinned by
+  error and still returns the matching set lines. `Forget(id, gen)` (`runtime.go:229`)
+  drops the proc, ring, nonce and generation only when `gen` still matches the
+  current generation, and never deletes the refcounted set lock, so a delete of
+  an old set cannot tear down a new set with the same id; `logWriter.Close`
+  (`runtime.go:1716-1727`) closes the current rotated file that `wait` holds in
+  `process.writer`. Rotation failures and the stale-fd ceiling are pinned by
   `panel_audit_test.go:89,134,226`; delete-vs-start/restart by
   `set_delete_test.go:28,61,112,158`; the restart-budget reset by
   `runtime_restart_test.go:71`.
-- **Reload is a file protocol with a nonce.** `Reload` (`runtime.go:786`) re-reads
+- **Reload is a file protocol with a nonce.** `Reload` (`runtime.go:861`) re-reads
   the set and servers through `rt.reload` under the set lock, so a handler
   snapshot taken before another registry commit cannot win the last write. It
-  writes `servers.json`, stores a random nonce in `reload.request`, signals the leader
+  writes `servers.json` through `WriteSetConfigContext` (`setconfig.go:252`),
+  stores a random nonce in `reload.request`, signals the leader
   pid only (`killPid` call `runtime.go:823`, implementation
   `runtime_proc_unix.go:28` — stdio grandchildren must survive), then
   polls `reload.status` for that nonce with a higher generation within
   `reloadBudget` 3 s (`runtime.go:63`, `var` — test seam restored by
   `shortenReloadBudget`). `ReloadOutcome` (`runtime.go:614`); a
-  refusal is a value, not an error, because the edit is already committed. A set
+  refusal is a value, not an error, because the edit is already committed.
+  Cancellation before the `servers.json` write returns cleanly and writes
+  nothing; after commit the read/ack finishes under `context.WithoutCancel` plus
+  `reloadBudget` and returns a committed outcome (`restartNeeded: ["process"]`,
+  error `конфигурация набора записана, но перезагрузка не применена: …`), never
+  a bare cancellation, and never rolls back. A stopped-set reload re-reads the
+  registry under the set lock (`apiSetReload` `api.go:2090`) and answers `404`
+  when the set was deleted instead of recreating its directory. A set
   that is no longer running, or a closing manager, is a state rather than a failed
   write: the API answers it `200 {"reloaded":false}`, and 500 is left to genuine
   write failures. A timeout keeps its cause: `readReloadStatusErr` distinguishes
@@ -173,10 +192,12 @@ decides whether a running set is reloaded, restarted or left alone.
   never replace a whole text/schema because of a short explicit value.
 - **Set config is generated.** `BuildSetConfig` (`setconfig.go:106`, now taking `publicURL`) renders
   `setFile` (`setconfig.go:77`) 0600 into `<dataDir>/sets/<id>/servers.json`
-  (`WriteSetConfig` `setconfig.go:235`, which protects the directory with
-  `platform.ProtectDir` and runs `pruneLock`, logging `Warn` on an
-  unparsable `servers.json` or failed `toollock.Update`/`UpdateSkills` instead
-  of dropping the error; `writeAtomic` is a test seam for committed durability):
+  (`WriteSetConfig` `setconfig.go:242`, a bounded wrapper around
+  `WriteSetConfigContext` `setconfig.go:252`, protects the directory with
+  `platform.ProtectDir` and runs `pruneLock(ctx)` `setconfig.go:287` using
+  `toollock.UpdateContext`/`UpdateSkillsContext`, returning context errors
+  instead of proceeding or dropping them; `writeAtomic` is a test seam for
+  committed durability):
   transport `http` on `/mcp` with `authToken`+`authTokens`,
   `allowAnonymous` for an open keyless set, `clientNames`/`keyProfiles` keyed by
   `stats.Fingerprint`, `toolOutTtl`, `setId` (the id the marker path carries) and
@@ -347,6 +368,133 @@ decides whether a running set is reloaded, restarted or left alone.
   auto-restart after a crash appends to the same file under a new launch marker;
   a fresh start truncates the previous run's tails.
 
+- **R4 lifecycle, locks, selectors and panel state (2026-12-31).**
+  `registry.Set.Instance` (in-memory, `json:"-"`, `nextInstance`
+  `internal/registry/store.go:33,160-161,265-266,583-584`) is checked under
+  the set lock by `apiSetReload` (`api.go:2148`), `startSet`/`RestartSet`/
+  `stopSet` (`api.go:2313,2334,2363`) and `Runtime.Reload` (`runtime.go:896`):
+  an old snapshot answers `404`. `apiSetAdd` (`api.go:1859`) serializes
+  creation with delete under `SetLock(candidate)` and cleans leftover
+  `sets/<id>` (including `oauth.json`) before publishing, answering `409` if
+  cleanup fails. Lock waits use `defaultLockWaitCeiling` 10 s and
+  `operationTimeout()` (`setconfig.go`); `pruneLock` gets one bounded context,
+  `Autostart` and key delivery are bounded, and `apiKeyRevoke` (`api.go:2699`)
+  stops the set when deliverKeys (`api.go:2578`) cannot confirm the new key
+  list. `Runtime.Reload` returns committed outcomes for any pre-signal failure
+  after `servers.json` commits and prefixes unconfirmed acks with
+  `применение перезагрузки не подтверждено: …`. `manager/stats.go:61-83`
+  treats empty/`*`/`all` as the aggregate with `bySet` and `id:<id>` as one
+  set (legacy `all` via `id:all`; bare other ids kept for compatibility).
+  API `POST /api/sets/<id>/reload`/`/keys/<id>` map these outcomes; panel
+  `web/app.js` uses canonical selectors and keeps Calls errors separate from
+  KPI errors.
+- **R6 serialization, reload budget and validate-before-cleanup
+  (2026-12-31).** `apiKeyRevoke` (`api.go:2736`) takes the per-set lock before
+  reading the set, revoking and deciding `running`, so revocation serializes
+  with START: either it sees the published process and delivers/stops, or the
+  later START reads the new key list (`stopSetLocked` `api.go:2393`; test seam
+  `startBeforePublishHook` `runtime.go:323`). `reloadBudget` is one deadline
+  from handler entry: `apiSetReload` (`api.go:2153`) starts
+  `opDeadline := time.Now().Add(reloadBudget)`, passes it via
+  `withReloadOpDeadline`/`reloadOpDeadline` (`runtime.go:902-918`) and uses
+  `LockContext` for the set-lock wait and the remaining deadline for the
+  stopped-set write; `Runtime.Reload` (`runtime.go:922-1084`) uses the same
+  deadline for config write/`pruneLock`, `reload.request`, SIGHUP and ack,
+  returning the honest committed outcome without SIGHUP when no budget remains.
+  `apiSetAdd` (`api.go:1858`) uses `Store.AddSetAfter` (`store.go:569`):
+  validation and port-conflict checks run before `removeSetDir` inside the
+  callback (outside the global registry lock since R7), cleanup failure maps to
+  `setDirCleanupError` (`api.go:2294`) and `409`, and an invalid CREATE leaves
+  the leftover directory untouched.
+- **R7 durability warning, bounded lookup and cleanup hook (2026-12-31).**
+  `apiKeyRevoke` (`api.go:2764`) uses `Store.RevokeKeyWithWarning`
+  (`api.go:2805`): a post-commit durability failure becomes scrubbed
+  `durabilityMsg`, logs WARN (`api.go:2816-2820`), and the revocation still
+  runs the fresh-state/instance-guarded path (last key stops via
+  `stopSetLocked`, a remaining key delivers via `deliverKeys`; Windows
+  reload-unsupported still stops with `reloadError`), answering `200` with the
+  usual fields plus `durabilityError` (`api.go:2874-2876`); a pre-commit error
+  returns before any apply. `apiSetAdd`
+  (`api.go:1862`) keeps cleanup under the per-set lock with the
+  `setDirCleanupHook` test seam (`api.go:1860,1912-1914`), outside the global
+  registry lock via `AddSetAfter` reservations; the reload-budget test checks
+  the `servers.json` actually written.
+- **R8 bounded reload reads and OAuth instance binding (2026-12-31).**
+  `Manager.New` sets `rt.reloadContext = m.store.SnapshotContext` (`api.go:297-299`);
+  `Runtime.reloadContext` (`runtime.go:144-146`) and `reloadSnapshot`
+  (`runtime.go:149-158`) give the deferred restart and `Runtime.Reload`
+  (`runtime.go:963-975`) a deadline-aware reread of set+servers (legacy
+  `rt.reload` kept for tests). `apiSetReload` (`api.go:2160`) uses
+  `SnapshotContext` with `opDeadline` for the pre-lock snapshot (`api.go:2167`),
+  the fresh snapshot under the set lock (`api.go:2201`) and passes snapshot
+  servers to `Runtime.Reload`; the stopped branch builds `servers.json` from
+  snapshot servers, and timeout/error responses scrub via
+  `setSecretsFromServers` (`setconfig.go:598-613`) without another `Store.mu`
+  read. `setReloadAfterFreshHook` (`api.go:2154-2156,2216-2218`) is the test
+  barrier. OAuth: `authorizeTargetInstance` (`oauth.go:99`) captures
+  `Set.Instance`; `authorizeForInstance` (`oauth.go:136`) passes it through
+  `waitAuthorizationFor`/`setFlowFor`/`finishFlowFor`/`finishFlowMessageFor`
+  (`oauth.go:251,420-465`), `flowViewFor` (`oauth.go:420`) hides another
+  instance's flow; `guardOAuthStore` (`oauth.go:219-232`) installs
+  `oauth.Store.SetWriteGuard` so the per-set lock holds the `Set` instance check
+  across `Save`/`SaveClient`; `restartAuthorizedSet` (`oauth.go:234-245`) checks
+  the instance under the per-set lock before `restartSetLocked`
+  (`api.go:2410-2418`). Stale login returns `errOAuthStaleInstance` (`oauth.go:42`)
+  and writes no tokens/restart. Tests: `p6_r8_lanea_test.go`,
+  `p6_r8_s_test.go`, `p6_r8_r_test.go`, `p6_r8_test.go`.
+- **R9 lazy reload secrets and OAuth pre-OpenStore guard (2026-12-31).**
+  `apiSetReload` computes `secretsForScrub` (`api.go:2225-2231`) lazily only on
+  error/durability/reason scrubbing paths from the already obtained `set,
+  servers` snapshot; successful reload and pure deadline branches (initial
+  `lookupErr`, `!locked` lockErr, `freshErr`) scrub with `nil` and never call
+  `Secrets.Resolve`; `secretsResolveHook` (`secrets.go:382-394`) is the test
+  seam. `authorizeForInstance` (`oauth.go:138`) checks `oauthInstanceCurrent`
+  (`oauth.go:245-249`) under the per-set lock before `oauth.OpenStore`
+  (`oauth.go:167`), repeats the check after open (`oauth.go:173`), installs
+  `guardOAuthStore` after release (`oauth.go:180`, `Save` and `SaveClient`
+  guarded), and checks again in `restartAuthorizedSet` (`oauth.go:266`);
+  `authorizeBeforeOpenHook` (`oauth.go:47-49`) delays before the pre-open
+  check. Flow state is keyed by instance (`flowViewFor`/`setFlowFor`/
+  `finishFlowFor`/`finishFlowMessageFor`), so a new set starts `idle` and an old
+  completion cannot overwrite a new pending flow. Tests:
+  `p6_r9_lanea_test.go`, extended `p6_r8_lanea_test.go`.
+- **R10 OpenBao-free reload and atomic OAuth publish/OpenStore (2026-12-31).**
+  `Secrets.ResolveCached` (`secrets.go:390-424`) returns only active cache,
+  `env.json` and process env (never OpenBao) plus a completeness flag;
+  `reloadHiddenDetails` / `expandServerCached` / `setSecretsFromServers`
+  (`setconfig.go:586-659`) provide cached snapshot inventory and the controlled
+  hidden reason when incomplete. `apiSetReload` (`api.go:2160-2349`) uses
+  `loadScrub` (`api.go:2226-2233`) only on error/durability branches after
+  unlocking, never resolves secrets on success/stopped/pure deadlines, trusts
+  `Runtime.Reload` outcomes as already scrubbed, and returns the hidden reason
+  instead of raw error text when cached inventory is incomplete; `Runtime.Reload`
+  (`runtime.go:854-915,1150-1182`) uses cached-only inventory/static
+  `failCommittedStatic` and no Resolve; ack timeout keeps `200` `reloaded:false`
+  with no network under the set lock. OAuth: `apiServerAuthorize`
+  (`oauth.go:69-106`) rechecks `Set.Instance` and publishes `pending` under the
+  per-set lock (stale POST `404`, `authorizeBeforePublishHook` seam);
+  `authorizeForInstance` (`oauth.go:161-212`) runs pre-check, `openOAuthStore`
+  (`:51-57` seam) and post-check inside the per-set lock critical section
+  (DELETE waits), then installs `guardOAuthStore`; `oauthInstanceCurrent`
+  (`:266-285`). Tests: `p6_r10_lanea_test.go`.
+- **R11 snapshot-only reload responses/logs and key-revoke durability (2026-12-31).**
+  `reloadSnapshotError` (`api.go:2131-2136`) resolves scrub secrets only from
+  `setSecretsFromServers` (cached/local snapshot) and returns
+  `reloadHiddenDetails` when incomplete; `apiSetUpdate` (`api.go:2072-2085`)
+  snapshots servers once before `needsRestart` and uses it for restart/reload
+  errors; `reloadSetView` (`api.go:2142-2190`, used by PUT, skills approve,
+  key issue/revoke via `deliverKeys`) snapshots servers once, scrubs
+  `DurabilityError`/`out.Error`/`RestartNeeded` from the snapshot with
+  `scrubClient` (hidden if incomplete), logs via `scrubLog` and never calls
+  `m.setSecrets`/`Secrets.Resolve`/OpenBao/fresh `Store.Server` on error paths;
+  success/stopped-no-error resolve nothing. `apiKeyRevoke` (`api.go:2888-2903`)
+  snapshots servers before `RevokeKeyWithWarning` and scrubs the durability
+  warning through `reloadSnapshotError`. Stopped `apiSetReload` (`api.go:2300-2325`)
+  logs scrubbed write/durability diagnostics only when inventory is complete
+  (hidden reason otherwise, never raw `err`/`durabilityErr`) and running log
+  (`api.go:2355`) scrubs via `config.ScrubSecrets`; responses hide paths. Tests:
+  `p6_r11_lanea_test.go`.
+
 ## Flow
 
 - **Boot.** `Run` (`api.go:408`) calls `New` (`api.go:166`), which takes the
@@ -396,20 +544,25 @@ decides whether a running set is reloaded, restarted or left alone.
   (`emitError`) so status and webhook do not show the stale restart counter.
   `stopProc` (`runtime.go:590`) no longer clears server
   tails: the lines explain why a server died.
-- **Delete.** `apiSetDelete` (`api.go:2180`) removes the registry entry and stops
-  the set under the lock, then removes `sets/<id>`; a `removeSetDir` failure is
+- **Delete.** `apiSetDelete` (`api.go:2207`) holds `SetLock` across removing the
+  registry entry, `StopLocked`, `removeSetDir`, `Forget(id, gen)` (generation
+  captured before stop) and clearing notifications, then removes `sets/<id>`; a `removeSetDir` failure is
   logged in full and answers `500` with `ok:false`, `partial:true`, `error` and
   `cleanupError` (data-dir path stripped, set secrets masked). `ServerLogs`
   joins an unreadable set-log error with the server tail error.
 - **Edit.** `PUT /api/sets/<id>` (`api.go:1862`) validates before writing, then
-  `needsRestart` (`api.go:2030` — port change or a new `${VAR}`) picks
+  `needsRestart` (`api.go:2030` — port change or a changed `${VAR}` via `serverEnvRefs` in any server field) picks
   `RestartSet` versus `Runtime.Reload`; a refusal becomes `setView.ReloadError`
   inside a 200 body. `autostart` rides through `buildSet`; `resume` is applied by
   `store.SetResume` after the write (`api.go:1678-1688`) and `needsRestart` does
   not see it, so flipping either startup flag never restarts the set.
-  `apiSetReload` (`api.go:2074`) holds the set lock across the
+  `apiSetReload` (`api.go:2090`) holds the set lock across the
   running check and, for a stopped set, only rewrites the file; a stopped set or
-  closing manager from `Reload` is a 200 state, not a 500. `apiKeyIssue`
+  closing manager from `Reload` is a 200 state, not a 500. `needsRestart`
+  compares `serverEnvRefs` through `envChanged` (`api.go:2765`), so a changed
+  `${VAR}` in HTTP headers, `skillsDir` or any other server field restarts the
+  set; `stopSet` (`api.go:2297`) writes `lastState=stopped` under `SetLock`, so
+  a concurrent START's `running` is not overwritten. `apiKeyIssue`
   (`api.go:2348`) issues, `apiKeyNote` (`api.go:2515`) signs and
   `apiKeyRevoke` (`api.go:2577`) revokes; delivery goes through `deliverKeys`
   (`api.go:2391`). After each mutation the `keyWriteHook` test seam runs before
@@ -440,8 +593,10 @@ decides whether a running set is reloaded, restarted or left alone.
   client labels and error texts, with no manager-side redaction — redaction stays
   in the set's own `/stats` for unproven callers (A12). A running set's failure
   is logged at `Warn` and lands only in `unreachable`; a stopped set's journal
-  read error lands in `unreachable` and `errors` (`<set>: <reason>`), while a
-  missing directory is empty, not `unreachable`. Pagination takes the
+  read error lands in `unreachable` and `errors` (`<set>: <reason>`) while its
+  readable rows and counters are still merged, and a missing directory is empty,
+  not `unreachable`; `apiSetStats`/`apiCalls` add partial data with errors instead
+  of dropping rows. Pagination takes the
   `(before, before_seq)` / `(after, after_seq)` cursor: a running set numbers rows
   from its recorder (`stats/stats.go:68-72,166`), a stopped one from the file —
   `seqOf`, the day ordinal and the line number across segments — and
@@ -450,7 +605,9 @@ decides whether a running set is reloaded, restarted or left alone.
   `GET /api/stats` reads `sets/<id>/stats` (`stats.go:25`), distinguishes a
   missing directory (`unreachable`) from `os.Stat` errors and unreadable/corrupt
   history files (`errors`, partial data returned), and logs a directory error
-  with `Warn`;
+  with `Warn`. Selector rules live in `stats.go:61-67`: `set=*` or an empty
+  `set` is all sets, `set=all` selects an existing `all` set and is a wildcard
+  only when no such set exists;
   `GET /api/sets/<id>/skills` → `apiSetSkills` (`skills.go:224`) answers
   `{enabled, dir, skills, counts, errors, lock}`: `skills` merges embedded and
   data-dir rows with `origin` (`embedded`/`set`) and `editable` through
@@ -482,6 +639,11 @@ decides whether a running set is reloaded, restarted or left alone.
   (`skills.go:918/955/1009/1058`, routes `api.go:673-682`), with `skillMutation`
   (`skills.go:890`) serializing writes under `setLock`, re-reading the set under
   that lock and answering `404` after deletion without recreating the directory;
+  `buildSkillFiles` (`skills.go:552`) checks the generated `SKILL.md` size
+  against the 16 MiB total limit before decoding resources, and
+  `skillWriteConflicts` (`skills.go:790`) refuses a file↔directory path
+  conflict with an existing skill tree as `409` (`400` for a self-conflicting
+  new set) before any write;
   `skillSetRoot(..., create=false)` distinguishes a missing set directory
   (`каталог набора <id> не найден`) from a missing skills directory
   (`каталог скиллов <dir> не найден`), and `create=true` (MkdirAll) is allowed
@@ -526,13 +688,13 @@ decides whether a running set is reloaded, restarted or left alone.
   empty `logs` list; both tails are scrubbed with every set server's secrets
   (`expandServer(...).Secrets()`), and the path under the data dir is
   shortened before it leaves the panel.
-- **Delete and shutdown.** `apiSetDelete` (`api.go:2180`) takes the set lock and
-  deletes the registry row before stopping the process (`api.go:1825`), so a
-  START or restart that waited on the lock re-reads the registry and answers 404
-  while the process that did start is stopped by this call. It then drops the
-  health cache, `RemoveAll`s the set directory because `servers.json` holds a
-  live bearer token (`api.go:1834`), calls `Runtime.Forget` (`api.go:1837`) and
-  `notifier.clearSet` (`api.go:1840`):
+- **Delete and shutdown.** `apiSetDelete` (`api.go:2207`) takes `SetLock` and
+  deletes the registry row before stopping the process, so a START or restart
+  that waited on the lock re-reads the registry and answers 404 while the process
+  that did start is stopped by this call. It captures the process generation
+  before `StopLocked`, drops the health cache, `RemoveAll`s the set directory
+  because `servers.json` holds a live bearer token, calls `Forget(id, gen)`
+  (which skips state of a newer generation) and `notifier.clearSet`:
   webhook transition marks are keyed `set/server`, and a deleted set would
   otherwise silence a new set with the same id (`notify.go:114`). `Close` cancels
   the manager context, and runs the whole stop under one shared deadline:

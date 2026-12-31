@@ -46,7 +46,7 @@ func TestAuthorizeExpandsSecretRefsBeforeConnect(t *testing.T) {
 			"X-File-Token":  "{file:" + secretFile + "}",
 		},
 	}
-	e.m.authorize("s1", srv, "http://127.0.0.1:1234/oauth/callback")
+	e.m.authorize("s1", srv)
 
 	captured := got()
 	if captured == nil {
@@ -88,7 +88,7 @@ func TestAuthorizeRefusesUnresolvedAndReservedRefs(t *testing.T) {
 			}
 			key := authKey("s1", "remote")
 			e.m.setFlow(key, authFlow{State: "pending"})
-			e.m.authorize("s1", srv, "http://127.0.0.1:1234/oauth/callback")
+			e.m.authorize("s1", srv)
 			if got() != nil {
 				t.Fatalf("authorizeConnect вызван при %s", tc.name)
 			}

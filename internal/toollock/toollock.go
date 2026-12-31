@@ -6,6 +6,7 @@
 package toollock
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -173,19 +174,39 @@ func readDoc[T any](path, name string, empty func() T, fix func(*T)) (T, error) 
 // заново как новые, и карантин снялся бы сам. Отсутствующий файл — обычный
 // старт набора, правка применяется.
 func Update(path string, fn func(f *File) bool) error {
+	// Без контекста вызывающего ожидание всё равно ограничено: чужой процесс
+	// не должен вешать запись одобрений навсегда.
+	return UpdateContext(context.Background(), path, fn)
+}
+
+// UpdateContext — Update с контекстом ожидания межпроцессной блокировки: при
+// отмене или дедлайне ожидание прекращается, дескриптор закрывается, а ошибка
+// возвращается вызывающему — продолжать без обязательной записи нельзя.
+// Локальный потолок defaultLockWait действует и здесь: контекст без дедлайна
+// (или с большим дедлайном) не делает ожидание бесконечным.
+func UpdateContext(ctx context.Context, path string, fn func(f *File) bool) error {
 	if path == "" {
 		return errors.New("пустой путь файла карантина")
 	}
-	return updateDoc(path, ReadFile, Write, fn)
+	waitCtx, cancel := context.WithTimeout(ctx, defaultLockWait)
+	defer cancel()
+	return updateDoc(waitCtx, path, ReadFile, Write, fn)
 }
 
 // UpdateSkills — Update для skills.lock.json: одобрения скиллов пишут те же
 // два процесса, что и одобрения инструментов, и той же блокировкой.
 func UpdateSkills(path string, fn func(f *SkillFile) bool) error {
+	return UpdateSkillsContext(context.Background(), path, fn)
+}
+
+// UpdateSkillsContext — UpdateContext для skills.lock.json.
+func UpdateSkillsContext(ctx context.Context, path string, fn func(f *SkillFile) bool) error {
 	if path == "" {
 		return errors.New("пустой путь файла карантина")
 	}
-	return updateDoc(path, ReadSkillsFile, WriteSkills, fn)
+	waitCtx, cancel := context.WithTimeout(ctx, defaultLockWait)
+	defer cancel()
+	return updateDoc(waitCtx, path, ReadSkillsFile, WriteSkills, fn)
 }
 
 // updateDoc — единственный писатель файла карантина: читает под межпроцессной
@@ -194,12 +215,15 @@ func UpdateSkills(path string, fn func(f *SkillFile) bool) error {
 // Битый файл — ошибка, а не пустой список: иначе всё одобрилось бы заново как
 // новое, и карантин снялся бы сам. Отсутствующий файл — обычный старт набора,
 // правка применяется.
-func updateDoc[T any](path string, read func(string) (T, error), write func(string, T) error, fn func(*T) bool) error {
-	unlock, err := lock(path + ".lock")
+func updateDoc[T any](ctx context.Context, path string, read func(string) (T, error), write func(string, T) error, fn func(*T) bool) error {
+	unlock, err := lock(ctx, path+".lock")
 	if err != nil {
 		return err
 	}
 	defer unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	f, err := read(path)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
@@ -212,7 +236,16 @@ func updateDoc[T any](path string, read func(string) (T, error), write func(stri
 
 // lock берёт эксклюзивную блокировку на отдельном файле: сам tools.lock.json
 // подменяется rename-ом, и блокировать его inode бессмысленно.
-func lock(path string) (func(), error) {
+// defaultLockWait — локальный потолок ожидания межпроцессного замка для
+// Update/UpdateSkills и их *Context-вариантов; держатели замка пишут мелкий
+// JSON за миллисекунды. Переменная, а не const: тест проверяет потолок без
+// десятисекундной задержки.
+var defaultLockWait = 10 * time.Second
+
+func lock(ctx context.Context, path string) (func(), error) {
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("замок %s: %w", path, err)
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, err
 	}
@@ -229,8 +262,21 @@ func lock(path string) (func(), error) {
 			_ = fh.Close() // первична ошибка блокировки
 			return nil, err
 		}
-		// Блокировка неблокирующая: ждём владельца, как ждал бы flock.
-		time.Sleep(5 * time.Millisecond)
+		// Блокировка неблокирующая: ждём владельца, как ждал бы flock, но
+		// отмена или дедлайн вызывающего обрывают ожидание.
+		timer := time.NewTimer(5 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			_ = fh.Close()
+			return nil, fmt.Errorf("замок %s: %w", path, ctx.Err())
+		case <-timer.C:
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		_ = platform.UnlockFile(fh)
+		_ = fh.Close()
+		return nil, fmt.Errorf("замок %s: %w", path, err)
 	}
 	return func() {
 		_ = platform.UnlockFile(fh) // снимется и закрытием файла

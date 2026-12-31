@@ -254,7 +254,8 @@ function buildState(
     metadata: {
       version: VERSION,
       last_run: new Date().toISOString(),
-      root,
+      // Относительный корень: абсолютный путь worktree не попадает в коммит.
+      root: '.',
       include_patterns: includePatterns,
       exclude_patterns: excludePatterns,
       exceptions,

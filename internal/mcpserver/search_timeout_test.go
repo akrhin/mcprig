@@ -459,9 +459,10 @@ func TestDenseWarmTimeoutDoesNotOpenPause(t *testing.T) {
 	deadline := time.Now().Add(2 * time.Second)
 	for {
 		m.searchVecs.mu.Lock()
-		warming, attempts, blocked := m.searchVecs.warming, m.searchVecs.attempts, m.searchVecs.blocked()
+		warming := len(m.searchVecs.warming) == 0
+		attempts, blocked := m.searchVecs.attempts, m.searchVecs.blocked()
 		m.searchVecs.mu.Unlock()
-		if warming == "" {
+		if warming {
 			if attempts != 0 || blocked {
 				t.Fatalf("warm timeout opened a pause: attempts=%d blocked=%v", attempts, blocked)
 			}

@@ -447,7 +447,7 @@ func TestSkillsDirQuarantineCaps(t *testing.T) {
 		t.Cleanup(func() { _ = m.Close() })
 		// Один ответ: страница и её _meta.skills. own=nil — без встроенных
 		// скиллов, чтобы страница была ровно из каталога сервера.
-		res, err := m.skillsList(context.Background(), nil, "")
+		res, _, err := m.skillsListObserved(context.Background(), nil, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -832,18 +832,18 @@ func TestSkillsDirThrottleDisabledAndConfigError(t *testing.T) {
 	srv := diskServer("tool", dir)
 	srv.Enabled = false
 	m := throttled(t, rateCfg(srv))
-	entries, problems := m.collectDownstreamSkills(ctxA)
+	entries, problems, _ := m.collectDownstreamSkillsObserved(ctxA)
 	if len(entries) != 1 || entries[0].Origin != skillOriginCopy {
 		t.Fatalf("первый вызов клиента A = %+v", entries)
 	}
 	if problems.Errors["tool"] != "" {
 		t.Fatalf("первый вызов клиента A оставил ошибку: %+v", problems.Errors)
 	}
-	entries, problems = m.collectDownstreamSkills(ctxA)
+	entries, problems, _ = m.collectDownstreamSkillsObserved(ctxA)
 	if len(entries) != 0 || !strings.Contains(problems.Errors["tool"], "лимит") {
 		t.Fatalf("второй вызов клиента A = %+v / %q", entries, problems.Errors["tool"])
 	}
-	if entries, _ := m.collectDownstreamSkills(ctxB); len(entries) != 1 || entries[0].Origin != skillOriginCopy {
+	if entries, _, _ := m.collectDownstreamSkillsObserved(ctxB); len(entries) != 1 || entries[0].Origin != skillOriginCopy {
 		t.Fatalf("клиент B не получил копию: %+v", entries)
 	}
 
@@ -851,7 +851,7 @@ func TestSkillsDirThrottleDisabledAndConfigError(t *testing.T) {
 	broken := diskServer("tool", dir)
 	broken.ConfigError = "битая конфигурация"
 	plain, _ := dirQuarantineManager(t, &config.Config{Servers: []*config.Server{broken}}, setDir)
-	entries, problems = plain.collectDownstreamSkills(ctxA)
+	entries, problems, _ = plain.collectDownstreamSkillsObserved(ctxA)
 	if len(entries) != 1 || entries[0].Origin != skillOriginCopy {
 		t.Fatalf("ConfigError без лимита потерял копию: %+v", entries)
 	}
@@ -861,10 +861,10 @@ func TestSkillsDirThrottleDisabledAndConfigError(t *testing.T) {
 
 	// Лимит сработал раньше ConfigError: второй вызов — причина лимита.
 	m2 := throttled(t, rateCfg(broken))
-	if entries, _ := m2.collectDownstreamSkills(ctxA); len(entries) != 1 {
+	if entries, _, _ := m2.collectDownstreamSkillsObserved(ctxA); len(entries) != 1 {
 		t.Fatalf("ConfigError+лимит: первый вызов = %+v", entries)
 	}
-	if entries, problems = m2.collectDownstreamSkills(ctxA); len(entries) != 0 ||
+	if entries, problems, _ = m2.collectDownstreamSkillsObserved(ctxA); len(entries) != 0 ||
 		!strings.Contains(problems.Errors["tool"], "лимит") {
 		t.Fatalf("ConfigError+лимит: второй вызов = %+v / %q", entries, problems.Errors["tool"])
 	}

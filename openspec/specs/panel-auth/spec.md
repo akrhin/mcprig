@@ -60,6 +60,10 @@ session.
 - **WHEN** the manager restarts
 - **THEN** a cookie issued before the restart no longer authenticates
 
+#### Scenario: Logout is POST-only
+- **WHEN** a client sends `GET /api/logout`
+- **THEN** the answer is `405` with `Allow: POST` and the session stays intact
+
 #### Scenario: Logout ends the session
 - **WHEN** an authenticated client posts `/api/logout`
 - **THEN** the answer is `{"ok":true}` and the same cookie is refused afterwards
@@ -69,7 +73,12 @@ session.
 `POST /api/login` MUST answer `400` for an empty `user` or `password`, `401`
 for wrong credentials, and `200 {"ok":true,"user":…}` for a JSON client. The
 login form MUST get the same failure statuses as an HTML page, and a successful
-form post MUST redirect to `/` with `303`. HTML form failures MUST be localized
+form post MUST redirect with `303` to the validated `next` (default `/`); `next`
+from the hidden form field or query MUST be a local absolute path (no scheme,
+host, protocol-relative `//`, backslash or control characters; query and
+fragment allowed) and anything else becomes `/`. `GET /login` MAY serve one
+static script allowed by its CSP sha256 hash that copies the location fragment
+into the hidden `next` field. HTML form failures MUST be localized
 to the page language chosen by `?lang=en|ru`, the hidden `lang` form field or
 `Accept-Language` (with `q` weights, Russian on a tie), and the error MUST sit
 in a `role="alert"` element; JSON clients MUST keep JSON error bodies and the
@@ -150,6 +159,10 @@ Every other unauthenticated request MUST answer `401` with
 authentication only. Every request, including `/healthz`, MUST carry a `Host`
 admitted by `MCPRIG_ALLOWED_HOSTS`; an empty list MUST mean loopback only, and
 a foreign `Host` MUST answer `403`.
+
+#### Scenario: Root redirect keeps a local path
+- **WHEN** an unauthenticated browser requests `GET /?tool=serena`
+- **THEN** it is redirected to `/login?next=%2F%3Ftool%3Dserena`; `/ui` still redirects to `/login`
 
 #### Scenario: API call without a session
 - **WHEN** an unauthenticated client calls an API route

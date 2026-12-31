@@ -17,6 +17,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
@@ -385,7 +386,7 @@ func (m *Manager) apiSetSkillsApprove(req *request) error {
 	approved := make([]string, 0, 8)
 	// Автор записи — всегда панель: CLI одобряет тем же маршрутом, и поле by
 	// в теле не принимается, иначе одобрение выдаёт себя за чужое.
-	err := toollock.UpdateSkills(path, func(lock *toollock.SkillFile) bool {
+	err := toollock.UpdateSkillsContext(req.r.Context(), path, func(lock *toollock.SkillFile) bool {
 		dirty := false
 		for key, entry := range lock.Skills {
 			server, skill := toollock.Split(key)
@@ -570,6 +571,11 @@ func buildSkillFiles(name, description, body string, resources []skillFileIn) (m
 	doc := "---\nname: " + name + "\ndescription: " + strconv.Quote(description) + "\n---\n" + body
 	files := map[string][]byte{skillDocName: []byte(doc)}
 	total := int64(len(doc))
+	// Лимит проверяется до цикла ресурсов: документ без ресурсов иначе
+	// записывался, хотя загрузчик отверг бы такой скилл.
+	if total > skillMaxTotalSize {
+		return nil, fmt.Errorf("размер скилла %d байт превышает %d", total, skillMaxTotalSize)
+	}
 	for _, r := range resources {
 		rel, err := skillResourcePath(r.Path)
 		if err != nil {
@@ -587,6 +593,24 @@ func buildSkillFiles(name, description, body string, resources []skillFileIn) (m
 			return nil, fmt.Errorf("размер скилла %d байт превышает %d", total, skillMaxTotalSize)
 		}
 		files[rel] = data
+	}
+	paths := make([]string, 0, len(files))
+	for rel := range files {
+		paths = append(paths, rel)
+	}
+	sort.Strings(paths)
+	for _, rel := range paths {
+		for i := strings.IndexByte(rel, '/'); i >= 0; {
+			prefix := rel[:i]
+			if _, ok := files[prefix]; ok {
+				return nil, fmt.Errorf("путь ресурса %q конфликтует с файлом %q: файл и каталог с одним именем недопустимы", rel, prefix)
+			}
+			next := strings.IndexByte(rel[i+1:], '/')
+			if next < 0 {
+				break
+			}
+			i += 1 + next
+		}
 	}
 	return files, nil
 }
@@ -753,6 +777,38 @@ func writeSkillFiles(root *os.Root, target string, files map[string][]byte) erro
 		}
 		if err := rootWriteFile(root, full, files[rel]); err != nil {
 			return fmt.Errorf("запись %s: %w", rel, err)
+		}
+	}
+	return nil
+}
+
+// skillWriteConflicts проверяет до записи, что новые файлы не пересекаются с
+// существующими файлами и каталогами скилла как файл↔каталог: замена ресурса
+// «a» на «a/b» и обратно иначе падает на середине с ошибкой ОС, а повторное
+// сохранение её не исправляет. Конфликт возвращается понятной ошибкой до
+// каких-либо изменений на диске.
+func skillWriteConflicts(root *os.Root, target string, files map[string][]byte) error {
+	paths := make([]string, 0, len(files))
+	for rel := range files {
+		paths = append(paths, rel)
+	}
+	sort.Strings(paths)
+	for _, rel := range paths {
+		for i := strings.IndexByte(rel, '/'); i >= 0; {
+			prefix := rel[:i]
+			// Ошибки stat (симлинк наружу и т.п.) не наш случай: их разбирает
+			// writeSkillFiles своим текстом про симлинк.
+			if info, err := root.Stat(path.Join(target, prefix)); err == nil && !info.IsDir() {
+				return fmt.Errorf("ресурс %q: путь пересекается с существующим файлом %q — удалите или переименуйте его отдельным сохранением", rel, prefix)
+			}
+			next := strings.IndexByte(rel[i+1:], '/')
+			if next < 0 {
+				break
+			}
+			i += 1 + next
+		}
+		if info, err := root.Stat(path.Join(target, rel)); err == nil && info.IsDir() {
+			return fmt.Errorf("ресурс %q: путь занят существующим каталогом — удалите вложенные ресурсы отдельным сохранением", rel)
 		}
 	}
 	return nil
@@ -963,6 +1019,31 @@ func skillReloadOutcome(res skillReloadRes, got bool, bctxErr error, setID strin
 	}
 }
 
+// skillReloadWriteSignal — одноразовый сигнал, что Reload уже начал запись
+// servers.json: после него bctx может истечь, но исход коммита терять нельзя.
+type skillReloadWriteSignal struct {
+	once sync.Once
+	ch   chan struct{}
+}
+
+func (s *skillReloadWriteSignal) mark() {
+	s.once.Do(func() { close(s.ch) })
+}
+
+func (s *skillReloadWriteSignal) started() bool {
+	select {
+	case <-s.ch:
+		return true
+	default:
+		return false
+	}
+}
+
+// skillReloadSelectHook — шов теста: вызывается после выбора результата
+// skillReloadSelect и до ожидания committed-исхода, чтобы детерминированно
+// проверить ветку writeStarted без гонки планировщика.
+var skillReloadSelectHook func()
+
 // skillReloadResult перезагружает каталог запущенного набора по SIGHUP и
 // отдаёт причину отказа для ответа панели. Остановленный набор подхватит файлы
 // при следующем старте — писать ему некуда, reloadError пуст. Ожидание
@@ -974,6 +1055,8 @@ func (m *Manager) skillReloadResult(ctx context.Context, set *registry.Set) (boo
 	}
 	bctx, cancel := context.WithTimeout(ctx, approveReloadBudget)
 	defer cancel()
+	writeStarted := &skillReloadWriteSignal{ch: make(chan struct{})}
+	bctx = context.WithValue(bctx, reloadWriteKey{}, writeStarted.mark)
 	// Буфер ровно на один результат: завершившаяся после таймаута горутина не
 	// блокируется на отправке.
 	done := make(chan skillReloadRes, 1)
@@ -982,6 +1065,16 @@ func (m *Manager) skillReloadResult(ctx context.Context, set *registry.Set) (boo
 		done <- skillReloadRes{view: view, err: err}
 	}()
 	res, got := skillReloadSelect(bctx, done)
+	if hook := skillReloadSelectHook; hook != nil {
+		hook()
+	}
+	if !got && writeStarted.started() {
+		// Запись уже началась: Reload после коммита завершается своим
+		// ограниченным контекстом, поэтому дожидаемся его исхода, а не
+		// подменяем committed-результат формулировкой отмены до коммита.
+		res = <-done
+		got = true
+	}
 	return skillReloadOutcome(res, got, bctx.Err(), set.ID)
 }
 
@@ -1154,6 +1247,9 @@ func (m *Manager) apiSkillUpdate(req *request) error {
 			return m.skillFsError("скилл "+name, err, secrets)
 		case !info.IsDir():
 			return notFound("скилл " + name + " не найден в каталоге набора")
+		}
+		if err := skillWriteConflicts(root, target, files); err != nil {
+			return conflict(m.scrubClientError(err, secrets))
 		}
 		if err := writeSkillFiles(root, target, files); err != nil {
 			return m.skillFsError("запись скилла "+name, err, secrets)

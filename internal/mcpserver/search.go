@@ -45,14 +45,9 @@ const (
 	// searchNetTimeout ограничивает любой внешний вызов конвейера: поиск не
 	// может ждать модель дольше, чем стоит весь ответ.
 	searchNetTimeout = 8 * time.Second
-	// searchBudget — общий мягкий потолок одного поиска от callCtx: холодный
-	// сбор каталога и плотный/решающий конвейер делят один дедлайн, а не
-	// получают по отдельному полному. Умолчания query_embed_timeout и
-	// rerank_timeout — по 4s (config.Default*), их сумма 8s остаётся внутри.
-	searchBudget = 10 * time.Second
-	// searchCatalogBudget — сколько ждём холодный сбор каталогов: зависший
-	// апстрим не держит весь поиск, остальные серверы возвращаются сразу.
-	// Провенанс: agent-proposed.
+	// searchCatalogBudget — сколько ждём холодный сбор каталогов и сетевое
+	// разрешение вложенного пути: зависший апстрим не держит весь поиск,
+	// остальные серверы возвращаются сразу. Провенанс: agent-proposed.
 	searchCatalogBudget = 4 * time.Second
 	// searchMinCosine — ниже этого косинуса плотный кандидат считается шумом:
 	// плотный слой возвращает весь каталог, и без порога «ничего не нашлось»
@@ -85,6 +80,12 @@ const (
 
 // searchHTTP — один клиент на процесс: у запросов конвейера нет состояния.
 var searchHTTP = &http.Client{Timeout: searchNetTimeout}
+
+// searchBudget — общий мягкий потолок плотного и решающего слоёв одного
+// поиска; отсчитывается после сбора каталога, у которого свой
+// searchCatalogBudget. Умолчания query_embed_timeout и rerank_timeout — по 4s
+// (config.Default*), их сумма 8s остаётся внутри. Переменная — ручка теста.
+var searchBudget = 10 * time.Second
 
 // searchNoMatchPendingHint дополняет no_match при неполном индексе: пустая
 // выдача не должна выглядеть как отсутствие инструмента, если часть серверов
@@ -207,13 +208,22 @@ func (m *Manager) searchTools(ctx context.Context, req *mcp.CallToolRequest) (*m
 	}
 	ctx, cancel := m.callCtx(ctx)
 	defer cancel()
-	// Общий мягкий потолок поиска: сбор каталога и конвейер делят один
-	// дедлайн от callCtx, поэтому сбор не добавляет к бюджету ещё один.
-	searchCtx, searchCancel := context.WithTimeout(ctx, searchBudget)
-	defer searchCancel()
-	names, err := m.searchableServers(searchCtx, in.Server)
+	// Холодный сбор каталога и сетевое разрешение вложенного пути ограничены
+	// своим бюджетом и идут вне бюджета конвейера: зависший апстрим не держит
+	// весь поиск и не съедает плотный слой и реранк.
+	collectCtx, cancelCollect := context.WithTimeout(ctx, searchCatalogBudget)
+	defer cancelCollect()
+	names, err := m.searchableServers(collectCtx, in.Server)
+	var pending []string
 	if err != nil {
-		return errResult(err)
+		if in.Server != "" && collectCtx.Err() != nil {
+			// Суженный путь не успел разрешиться за бюджет сбора: это
+			// незавершённый каталог (pending), а не синтаксическая ошибка.
+			pending = append(pending, in.Server)
+			names = nil
+		} else {
+			return errResult(err)
+		}
 	}
 	// Снимок конфига на весь поиск: перезагрузка посередине не должна
 	// смешивать профиль одного конфига с серверами другого.
@@ -247,7 +257,6 @@ func (m *Manager) searchTools(ctx context.Context, req *mcp.CallToolRequest) (*m
 	}
 	// Холодный сбор ограничен отдельным бюджетом: зависший сервер не держит
 	// весь поиск, а его имя уходит в pending_servers.
-	collectCtx, cancelCollect := context.WithTimeout(searchCtx, searchCatalogBudget)
 	type scopeResult struct {
 		name string
 		docs []catalogDoc
@@ -256,7 +265,6 @@ func (m *Manager) searchTools(ctx context.Context, req *mcp.CallToolRequest) (*m
 	resultsCh := make(chan scopeResult, len(names))
 	sem := make(chan struct{}, 8)
 	launched := make([]string, 0, len(names))
-	pending := make([]string, 0)
 	for _, name := range names {
 		if collectCtx.Err() != nil {
 			pending = append(pending, name)
@@ -380,9 +388,9 @@ drained:
 	rerankMS := int64(0)
 	denseState := "off"
 	denseError := ""
-	// Плотный запрос и решающая модель делят общий дедлайн поиска: сбор
-	// каталога уже мог потратить часть, второй полный бюджет не добавляется.
-	pipeCtx, pipeCancel := context.WithTimeout(searchCtx, searchBudget)
+	// Плотный запрос и решающая модель делят общий дедлайн конвейера; сбор
+	// каталога шёл до него со своим searchCatalogBudget и этот бюджет не тратит.
+	pipeCtx, pipeCancel := context.WithTimeout(ctx, searchBudget)
 	defer pipeCancel()
 	if sc := cfg.Search; sc != nil {
 		if sc.EmbeddingsEndpoint != "" && sc.EmbeddingsModel != "" {
@@ -447,8 +455,9 @@ drained:
 		pool = pool[:limit]
 	}
 	// Каталог вложенного набора не несёт схем: заглушки обязательных полей
-	// дозапрашиваются только для финальной выдачи.
-	m.completeNestedCalls(ctx, pool)
+	// дозапрашиваются только для финальной выдачи, в пределах бюджета
+	// конвейера; истечение срока не отбрасывает уже готовые хиты.
+	m.completeNestedCalls(pipeCtx, pool)
 	m.markSearchChanged(pool)
 	scrubSearchHits(pool, secrets)
 	for i := range unavailable {
@@ -612,13 +621,66 @@ func mergePool(dense, bm25 []searchHit) []searchHit {
 // embCache is the catalog's document vectors, keyed by a fingerprint of the
 // catalog itself and of the embeddings model: a reloaded set with new tools or
 // another embeddings_endpoint/embeddings_model invalidates it whole.
+// warmOutcome — итог фонового прогрева одного отпечатка для refreshVectors.
+type warmOutcome struct {
+	ready bool
+	err   string
+}
+
+// warmOutcomeCap ограничивает карту итогов: поиск по разным узким срезам
+// каталога плодит отпечатки, и без потолка карта росла бы вместе с ними.
+const warmOutcomeCap = 8
+
+// recordOutcomeLocked сохраняет итог отпечатка и при переполнении вытесняет
+// чужой итог, кроме ожидаемого protected (warmWant): его читает статус, и
+// вытеснение до чтения оставило бы статус навсегда в warming.
+func (c *embCache) recordOutcomeLocked(fingerprint string, out warmOutcome, protected string) {
+	if c.outcomes == nil {
+		c.outcomes = make(map[string]warmOutcome, 1)
+	}
+	if _, exists := c.outcomes[fingerprint]; !exists && len(c.outcomes) >= warmOutcomeCap {
+		evicted := false
+		for k := range c.outcomes {
+			if k != fingerprint && k != protected {
+				delete(c.outcomes, k)
+				evicted = true
+				break
+			}
+		}
+		if !evicted {
+			for k := range c.outcomes {
+				if k != fingerprint {
+					delete(c.outcomes, k)
+					break
+				}
+			}
+		}
+	}
+	c.outcomes[fingerprint] = out
+}
+
+// startWarmLocked помечает отпечаток греющимся и сбрасывает прошлый итог:
+// статус обязан ждать новый расчёт, а не читать старую победу/ошибку.
+func (c *embCache) startWarmLocked(fingerprint string) {
+	if c.warming == nil {
+		c.warming = make(map[string]bool, 1)
+	}
+	c.warming[fingerprint] = true
+	delete(c.outcomes, fingerprint)
+}
+
 type embCache struct {
 	mu          sync.Mutex
 	fingerprint string
 	docs        map[string][]float32
-	// warming names the fingerprint whose computation is running right now:
-	// the search that found the cache cold answered lexically and did not wait.
-	warming string
+	// warming — отпечатки, чей фоновый расчёт идёт прямо сейчас: поиск по
+	// такому отпечатку отвечает лексикой и не запускает вторую задачу.
+	warming map[string]bool
+	// outcomes — итог последнего прогрева по отпечатку независимо от
+	// единственного слота docs/fingerprint: чужой прогрев B не стирает итог
+	// ожидаемого A до чтения статуса (A не застревает в warming, успех A не
+	// вытесняется успехом B).
+	outcomes map[string]warmOutcome
 	// errFP — отпечаток, чей последний расчёт умер: причина живёт в retryGate.
 	errFP string
 	// warnErrs — последние ошибки записи/уборки дискового кэша: Warn один раз
@@ -789,7 +851,18 @@ func embedCall(ctx context.Context, endpoint, model string, texts []string) (vec
 		return nil, searchErrText(err.Error()), false, false
 	}
 	defer resp.Body.Close()
-	raw := bodyBytes(resp)
+	raw, readErr := bodyBytes(resp)
+	if readErr != nil {
+		// Ошибка чтения тела — тот же класс отказа, что ошибка Do: таймаут
+		// и отмена не открывают паузу.
+		switch layerErrKind(readErr) {
+		case "таймаут":
+			return nil, searchErrText("embeddings: таймаут"), false, true
+		case "отмена":
+			return nil, searchErrText("embeddings: отмена"), false, false
+		}
+		return nil, searchErrText(readErr.Error()), false, false
+	}
 	if resp.StatusCode != http.StatusOK {
 		head := raw
 		if len(head) > 160 {
@@ -893,8 +966,7 @@ func (m *Manager) denseHits(ctx context.Context, sc *config.Search, catalog []ca
 
 	c := &m.searchVecs
 	c.mu.Lock()
-	docs := c.docs
-	ready := c.fingerprint == fingerprint && len(docs) == len(keys)
+	ready := c.fingerprint == fingerprint && len(c.docs) == len(keys)
 	now := c.clock()
 	warmErr := ""
 	if !ready && c.errFP == fingerprint {
@@ -906,15 +978,18 @@ func (m *Manager) denseHits(ctx context.Context, sc *config.Search, catalog []ca
 			c.errFP, c.lastErr = "", ""
 		}
 	}
-	if !ready && warmErr == "" && c.warming != fingerprint {
+	if !ready && warmErr == "" && !c.warming[fingerprint] {
 		if cached, ok := loadVectors(sc.VectorCache, fingerprint, len(keys)); ok {
 			c.docs, c.fingerprint, ready = cached, fingerprint, true
 		}
 	}
-	if !ready && warmErr == "" && c.warming != fingerprint && !now.Before(c.retryAfter) {
-		c.warming = fingerprint
+	if !ready && warmErr == "" && !c.warming[fingerprint] && !now.Before(c.retryAfter) {
+		c.startWarmLocked(fingerprint)
 		go m.warmCatalogVectors(fingerprint, sc, keys, texts)
 	}
+	// Снимок docs берётся после загрузки дискового кэша: иначе локальная
+	// переменная оставалась прежней (часто пустой) картой и теряла все векторы.
+	docs := c.docs
 	c.mu.Unlock()
 	if !ready {
 		if warmErr != "" {
@@ -1046,13 +1121,39 @@ func (m *Manager) publishVectors(fingerprint string, docs map[string][]float32) 
 	c := &m.searchVecs
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.warming != fingerprint {
+	if !c.warming[fingerprint] {
 		return false
 	}
-	c.docs, c.fingerprint, c.warming = docs, fingerprint, ""
+	delete(c.warming, fingerprint)
+	c.docs, c.fingerprint = docs, fingerprint
 	c.reset()
 	c.errFP = ""
+	// Защищаемый отпечаток читается под c.mu: иначе снимок старого warmWant
+	// мог пережить публикацию нового итога и вытеснить его.
+	protected := m.protectedWarmWantLocked()
+	c.recordOutcomeLocked(fingerprint, warmOutcome{ready: true}, protected)
 	return true
+}
+
+// warmWantReadHook — тестовая точка барьера в protectedWarmWantLocked: по
+// вызову под c.mu тест ставит новый warmWant до чтения защиты.
+var warmWantReadHook func()
+
+// protectedWarmWantLocked читает защищаемый отпечаток под c.mu (порядок
+// c.mu → warmMu), чтобы решение о вытеснении и снимок защиты были атомарны.
+func (m *Manager) protectedWarmWantLocked() string {
+	if warmWantReadHook != nil {
+		warmWantReadHook()
+	}
+	return m.warmWantValue()
+}
+
+// warmWantValue — ожидаемый отпечаток прогрева для защиты его итога от
+// вытеснения; вызывается только под c.mu через protectedWarmWantLocked.
+func (m *Manager) warmWantValue() string {
+	m.warmMu.Lock()
+	defer m.warmMu.Unlock()
+	return m.warmWant
 }
 
 // warmFailed records why the background computation died: the next search
@@ -1063,15 +1164,24 @@ func (m *Manager) warmFailed(fingerprint string, err error) {
 	c := &m.searchVecs
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.warming != fingerprint {
+	if !c.warming[fingerprint] {
 		return
 	}
-	c.warming = ""
-	if layerErrKind(err) == "таймаут" {
-		return
-	}
+	delete(c.warming, fingerprint)
+	// Защищаемый отпечаток читается под c.mu: снимок не должен пережить
+	// публикацию нового ожидаемого итога (см. publishVectors).
+	protected := m.protectedWarmWantLocked()
+	// errFP помечает, что задачи больше нет: иначе refreshVectors навсегда
+	// оставался бы в warming. Таймаут не двигает retryAfter — пауза не
+	// открывается, и следующий поиск снова идёт в сеть.
 	c.errFP = fingerprint
-	c.fail(searchErrText(err.Error()))
+	if layerErrKind(err) == "таймаут" {
+		c.recordOutcomeLocked(fingerprint, warmOutcome{err: ""}, protected)
+		return
+	}
+	reason := searchErrText(err.Error())
+	c.recordOutcomeLocked(fingerprint, warmOutcome{err: reason}, protected)
+	c.fail(reason)
 }
 
 // cosine32 is the cosine of two vectors. Vectors of different widths are not
@@ -1213,7 +1323,15 @@ func rerankCall(ctx context.Context, endpoint, key string, body []byte, budget t
 		return "", searchErrText(err.Error()), false, true
 	}
 	defer resp.Body.Close()
-	raw := bodyBytes(resp)
+	raw, readErr := bodyBytes(resp)
+	if readErr != nil {
+		// Чтение тела классифицируется так же, как Do: таймаут/отмена не
+		// повторяются и не открывают паузу, прочий обрыв — отказ эндпоинта.
+		if kind := layerErrKind(readErr); kind != "" {
+			return "", searchErrText("rerank: " + kind + " " + eff.String()), false, false
+		}
+		return "", searchErrText(readErr.Error()), false, true
+	}
 	if resp.StatusCode != http.StatusOK {
 		head := raw
 		if len(head) > 160 {
@@ -1234,21 +1352,26 @@ func rerankCall(ctx context.Context, endpoint, key string, body []byte, budget t
 // transport's transparent decoding then fails with "gzip: invalid header" on a
 // perfectly good answer. Requests ask for identity; a header that lies is
 // ignored rather than trusted.
-func bodyBytes(resp *http.Response) []byte {
+func bodyBytes(resp *http.Response) ([]byte, error) {
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, bodyLimit))
-	if err != nil || len(raw) == 0 || !strings.Contains(strings.ToLower(resp.Header.Get("Content-Encoding")), "gzip") {
-		return raw
+	if err != nil {
+		// Ошибку чтения не глотаем: таймаут чтения тела — тот же таймаут, что
+		// и при Do, и классифицируется вызывающим.
+		return raw, err
+	}
+	if len(raw) == 0 || !strings.Contains(strings.ToLower(resp.Header.Get("Content-Encoding")), "gzip") {
+		return raw, nil
 	}
 	zr, err := gzip.NewReader(bytes.NewReader(raw))
 	if err != nil {
-		return raw
+		return raw, nil
 	}
 	defer zr.Close()
 	plain, err := io.ReadAll(io.LimitReader(zr, bodyLimit))
 	if err != nil || len(plain) == 0 {
-		return raw
+		return raw, nil
 	}
-	return plain
+	return plain, nil
 }
 
 // searchErrText keeps a failure readable in one line of an answer.
@@ -1715,16 +1838,16 @@ func (m *Manager) visibleDocs(profileName string, profile *config.Profile, docs 
 	out := make([]catalogDoc, 0, len(docs))
 	for _, doc := range docs {
 		srvPerms := (*config.Permissions)(nil)
-		server, command := doc.server, doc.tool.Name
+		command := doc.tool.Name
 		if root, rest, nested := strings.Cut(doc.server, "/"); nested {
 			if e := m.find(root); e != nil {
 				srvPerms = e.server().Permissions
-				server, command = root, rest+"/"+doc.tool.Name
+				command = rest + "/" + doc.tool.Name
 			}
 		} else if e := m.find(doc.server); e != nil {
 			srvPerms = e.server().Permissions
 		}
-		if _, denied := config.DenyReasonFor(global, srvPerms, server, command, doc.server, doc.tool.Name); denied {
+		if _, denied := config.DenyReasonFor(global, srvPerms, command, doc.server, doc.tool.Name); denied {
 			continue
 		}
 		if profileName != "" && (profile == nil || !profile.Allows(doc.server, doc.tool.Name)) {
@@ -1754,6 +1877,9 @@ func readyCall(server string, tool *mcp.Tool) map[string]any {
 // final hits. Упавший describe оставляет вызов без заглушек — попадание всё
 // равно называет настоящий инструмент.
 func (m *Manager) completeNestedCalls(ctx context.Context, hits []searchHit) {
+	if ctx.Err() != nil {
+		return
+	}
 	names := make(map[string][]string, 2)
 	for _, h := range hits {
 		if !strings.Contains(h.Server, "/") {
@@ -1765,6 +1891,9 @@ func (m *Manager) completeNestedCalls(ctx context.Context, hits []searchHit) {
 		names[h.Server] = append(names[h.Server], h.CommandName)
 	}
 	for server, tools := range names {
+		if ctx.Err() != nil {
+			break
+		}
 		if m.find(server) != nil {
 			// Точное имя выигрывает у пути: описывать его как вложенный нельзя.
 			continue

@@ -1,6 +1,8 @@
 package manager
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
 	"html/template"
 	"net/http"
 	"net/url"
@@ -8,7 +10,56 @@ import (
 	"strings"
 )
 
-const contentSecurityPolicy = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+// loginScript переносит фрагмент #/route с /login в скрытое поле next:
+// браузер не отправляет fragment на сервер, без скрипта прямая ссылка после
+// парольного входа теряется. Скрипт статический, его хэш разрешён в CSP.
+const loginScript = `(function(){var f=document.getElementById("login-form");if(!f)return;var n=f.elements.next;if(!n)return;var h=location.hash;if(!h)return;f.addEventListener("submit",function(){if(!n.value)n.value="/";if(n.value.indexOf("#")<0)n.value+=h;});})();`
+
+var loginScriptHash = func() string {
+	sum := sha256.Sum256([]byte(loginScript))
+	return "sha256-" + base64.StdEncoding.EncodeToString(sum[:])
+}()
+
+var contentSecurityPolicy = "default-src 'none'; script-src '" + loginScriptHash + "'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+
+// safeNext пропускает только локальный абсолютный путь (с query и fragment):
+// внешние и протокол-относительные адреса превращаются в "/" — открытый
+// редирект после входа недопустим.
+func safeNext(raw string) string {
+	const fallback = "/"
+	if raw == "" || len(raw) > 2048 {
+		return fallback
+	}
+	for _, c := range raw {
+		if c < 0x20 || c == 0x7f || c == '\\' {
+			return fallback
+		}
+	}
+	if !strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, "//") {
+		return fallback
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.IsAbs() || u.Host != "" || u.Scheme != "" || !strings.HasPrefix(u.Path, "/") {
+		return fallback
+	}
+	return raw
+}
+
+// loginNext читает next из скрытого поля формы (его заполняет шаблон и
+// скрипт фрагмента) или query страницы входа и валидирует.
+func loginNext(r *http.Request, fromForm bool) string {
+	if r == nil {
+		return "/"
+	}
+	raw := ""
+	if fromForm {
+		raw = r.PostFormValue("next")
+	}
+	if raw == "" {
+		raw = r.URL.Query().Get("next")
+	}
+	return safeNext(raw)
+}
 
 func setHTMLHeaders(w http.ResponseWriter) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -23,6 +74,7 @@ func writeHTML(w http.ResponseWriter, status int, tmpl *template.Template, data 
 
 type loginData struct {
 	Lang, Theme string
+	Next        string
 	Error       string
 	LangEN      string
 	LangRU      string
@@ -186,13 +238,13 @@ func loginQueryLink(r *http.Request, key, value string) string {
 	return "/login"
 }
 
-func loginView(r *http.Request, lang, theme, errKey string) loginData {
+func loginView(r *http.Request, lang, theme, errKey string, fromForm bool) loginData {
 	if lang != "ru" {
 		lang = "en"
 	}
 	t := loginTexts[lang]
 	d := loginData{
-		Lang: lang, Theme: theme, T: t,
+		Lang: lang, Theme: theme, Next: loginNext(r, fromForm), T: t,
 		LangEN: loginQueryLink(r, "lang", "en"), LangRU: loginQueryLink(r, "lang", "ru"),
 		ThemeDark: loginQueryLink(r, "theme", "dark"), ThemeLight: loginQueryLink(r, "theme", "light"),
 	}
@@ -212,11 +264,11 @@ func loginView(r *http.Request, lang, theme, errKey string) loginData {
 }
 
 func loginPageData(lang, errKey string) loginData {
-	return loginView(nil, lang, "", errKey)
+	return loginView(nil, lang, "", errKey, false)
 }
 
 func loginPageDataFor(r *http.Request, fromForm bool, errKey string) loginData {
-	return loginView(r, loginLang(r, fromForm), loginTheme(r, fromForm), errKey)
+	return loginView(r, loginLang(r, fromForm), loginTheme(r, fromForm), errKey, fromForm)
 }
 
 var loginTemplate = template.Must(template.New("login").Parse(`<!doctype html>
@@ -309,9 +361,10 @@ button:hover { filter: brightness(1.06); }
 <a href="{{.ThemeLight}}" aria-label="{{.T.ThemeLabel}}: {{.T.ThemeLight}}"{{if eq .Theme "light"}} aria-current="true"{{end}}>{{.T.ThemeLight}}</a>
 </nav>
 {{if .Error}}<p class="err" role="alert">{{.Error}}</p>{{end}}
-<form method="post" action="/api/login">
+<form id="login-form" method="post" action="/api/login">
 <input type="hidden" name="lang" value="{{.Lang}}">
 <input type="hidden" name="theme" value="{{.Theme}}">
+<input type="hidden" name="next" value="{{.Next}}">
 <label for="user">{{.T.Login}}</label>
 <input id="user" name="user" autocomplete="username" autofocus>
 <label for="password">{{.T.Password}}</label>
@@ -319,6 +372,7 @@ button:hover { filter: brightness(1.06); }
 <button type="submit">{{.T.Submit}}</button>
 </form>
 </main>
+<script>` + loginScript + `</script>
 </body>
 </html>
 `))

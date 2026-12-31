@@ -3,7 +3,6 @@ package stats
 // Разрез истории по периодам: сегодня, 7 суток, 30 суток, архив.
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -543,14 +542,7 @@ func loadDay(path string) (dayFile, bool, error) {
 }
 
 func loadMonth(path string) (monthFile, bool, error) {
-	v, err := cached(path, func() (any, error) {
-		var mf monthFile
-		raw, err := readHistoryFile(path)
-		if err != nil {
-			return mf, err
-		}
-		return mf, json.Unmarshal(raw, &mf)
-	})
+	v, err := cached(path, func() (any, error) { return readMonthFile(path) })
 	if v == nil {
 		return monthFile{}, false, err
 	}
@@ -572,12 +564,19 @@ func readRawDay(src Source, day time.Time, b *bundle) {
 
 // readLast30 prefers the day file and falls back to the raw journal of days
 // the rotation has not folded yet (today and everything since it last ran).
+// A broken day file with a raw journal still on disk is answered from raw with
+// an explicit warning instead of silently dropping the day.
 func readLast30(src Source, today time.Time, b *bundle) {
 	for i := 0; i < DayDays; i++ {
 		day := today.AddDate(0, 0, -i)
 		path := filepath.Join(src.Dir, "day-"+day.Format(dayLayout)+".json")
 		df, ok, err := loadDay(path)
 		if err != nil {
+			if raw := rawSegments(src.Dir, day); len(raw) > 0 {
+				b.addErr(src, path, fmt.Errorf("%w; чтение по raw-журналу", err))
+				readRawDay(src, day, b)
+				continue
+			}
 			b.addErr(src, path, err)
 			continue
 		}
@@ -591,14 +590,23 @@ func readLast30(src Source, today time.Time, b *bundle) {
 	}
 }
 
-// readMonths feeds month files and the day files nobody folded — a set stopped
-// for good keeps its days on disk, and the archive must not lose them. Days
-// already present in a month file are not counted twice. Reports the earliest
-// archived day.
+// readMonths feeds month files, the day files nobody folded and raw days with
+// neither — a set stopped for good keeps its data on disk, and the archive
+// must not lose it. Each day is counted once: month over day over raw. Reports
+// the earliest archived day.
 func readMonths(src Source, archiveStart time.Time, b *bundle) time.Time {
 	paths, _ := filepath.Glob(filepath.Join(src.Dir, "month-*.json"))
 	from := time.Time{}
 	folded := map[string]bool{}
+	seen := map[string]bool{}
+	emit := func(d time.Time, triples []Triple) {
+		if from.IsZero() || d.Before(from) {
+			from = d
+		}
+		for _, t := range triples {
+			b.addTriple(src.Set, t, d)
+		}
+	}
 	for _, p := range paths {
 		mf, ok, err := loadMonth(p)
 		if err != nil {
@@ -614,34 +622,79 @@ func readMonths(src Source, archiveStart time.Time, b *bundle) time.Time {
 				continue
 			}
 			folded[day] = true
-			if from.IsZero() || d.Before(from) {
-				from = d
-			}
-			for _, t := range triples {
-				b.addTriple(src.Set, t, d)
-			}
+			seen[day] = true
+			emit(d, triples)
 		}
 	}
 	days, _ := filepath.Glob(filepath.Join(src.Dir, "day-*.json"))
 	for _, p := range days {
 		d, ok := dayOf(p, "day-", ".json")
-		if !ok || !d.Before(archiveStart) || folded[d.Format(dayLayout)] {
+		if !ok {
+			continue
+		}
+		key := d.Format(dayLayout)
+		if !d.Before(archiveStart) || folded[key] || seen[key] {
 			continue
 		}
 		df, ok, err := loadDay(p)
 		if err != nil {
+			// Битый day-файл, но raw ещё лежит: считаем по нему и говорим об этом.
+			raw := rawSegments(src.Dir, d)
+			if len(raw) > 0 {
+				triples, rerr := readRawDayTriples(raw)
+				if rerr == nil {
+					b.addErr(src, p, fmt.Errorf("%w; чтение по raw-журналу", err))
+					seen[key] = true
+					emit(d, triples)
+					continue
+				}
+				b.addErr(src, p, fmt.Errorf("%w; raw: %w", err, rerr))
+				seen[key] = true
+				continue
+			}
 			b.addErr(src, p, err)
+			seen[key] = true
 			continue
 		}
 		if !ok {
 			continue
 		}
-		if from.IsZero() || d.Before(from) {
-			from = d
+		seen[key] = true
+		emit(d, df.Triples)
+	}
+	// Сырые дни без свёртки: набор давно остановлен, ротация его уже не
+	// касается, а данные всё ещё лежат на диске.
+	raws, _ := filepath.Glob(filepath.Join(src.Dir, "raw-*.jsonl"))
+	rawDays := map[string][]string{}
+	for _, p := range raws {
+		d, _, ok := rawDayOf(p)
+		if !ok {
+			continue
 		}
-		for _, t := range df.Triples {
-			b.addTriple(src.Set, t, d)
+		key := d.Format(dayLayout)
+		if !d.Before(archiveStart) || folded[key] || seen[key] {
+			continue
 		}
+		rawDays[key] = append(rawDays[key], p)
+	}
+	keys := make([]string, 0, len(rawDays))
+	for k := range rawDays {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		paths := rawDays[key]
+		sortRawSegmentPaths(paths)
+		d, err := time.ParseInLocation(dayLayout, key, time.Local)
+		if err != nil {
+			continue
+		}
+		triples, err := readRawDayTriples(paths)
+		if err != nil {
+			b.addErr(src, paths[0], err)
+			continue
+		}
+		emit(d, triples)
 	}
 	return from
 }

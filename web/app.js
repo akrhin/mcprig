@@ -23,6 +23,7 @@
       'title.set': 'mcprig — set {name}',
       'a11y.skip': 'Skip to content',
       'top.lang': 'Language',
+      'top.logout': 'Logout',
       'top.theme': 'Appearance',
       'theme.group': 'Theme',
       'theme.scheme': 'Color scheme',
@@ -61,7 +62,7 @@
       'head.copyFail': 'failed',
       'head.key': 'Key',
       'head.keyOpen': 'set is open',
-      'head.copyKey': 'Copy key',
+      'head.copyKey': 'Copy key prefix',
       'head.noKey': 'no key',
       'head.schemaTip': "how much context the set's tool list costs",
       'head.schemaLabel': 'Tools schema',
@@ -260,14 +261,17 @@
       'calls.ph': 'tool or client',
       'calls.onlyErr': 'errors only',
       'calls.thClient': 'Client',
-      'calls.unavailable': 'call metrics are unavailable: the /api/calls route is not up yet',
+      'calls.unavailable': 'call metrics are unavailable',
+      'calls.unreachTitle': 'Calls are unavailable',
+      'calls.unreachText': 'The call journal could not be read: {why}',
+      'calls.partial': 'Showing partial data: {why}',
       'calls.of': '{n} of {m}',
-      'calls.noMatch': 'nothing found — loosen the filter',
+      'calls.noMatch': 'no matches in the loaded calls',
       'calls.bad': 'error',
       'calls.ok': 'ok',
       'calls.emptyText': 'Requests appear here as soon as the set serves.',
-      'calls.noMatchText': 'Calls are there: clear the search or uncheck “errors only”.',
-      'calls.more': 'Show more',
+      'calls.noMatchText': 'Older calls may match — load more below, or clear the search / uncheck “errors only”.',
+      'calls.more': 'Load older calls',
       'calls.paused': 'auto-refresh paused',
       'calls.resume': 'resume',
       'stats.today': 'Today',
@@ -311,6 +315,11 @@
       'stats.resetFilters': 'Reset filters',
       'stats.unreach': 'no response: {list}',
       'stats.stopped': 'not running: {list}',
+      'stats.historyErr': 'history files could not be read: {list}',
+      'stats.unavailable': 'Data unavailable',
+      'stats.loading': 'Loading history…',
+      'stats.unavailableWhy': 'The history could not be read — no reliable totals are available.',
+      'stats.partial': 'Showing partial data: {list}',
       'stats.fail': 'the stats request failed: {msg}',
       'stats.more': '{n} more — narrow the filter',
       'stats.colTip': '{label} · {n} calls',
@@ -381,7 +390,10 @@
       'tools.thTool': 'Tool',
       'tools.thState': 'State',
       'tools.thAct': 'Actions',
+      'tools.emptyTitle': 'No tools yet',
       'tools.empty': 'this set has not listed any tools yet',
+      'tools.noMatchTitle': 'No tools match the filters',
+      'tools.noMatchText': "Clear the search or choose another server to see the rest of this set's catalog.",
       'tools.ok': 'approved',
       'tools.changed': 'changed',
       'tools.approve': 'approve',
@@ -394,6 +406,7 @@
       'keys.profile': 'Profile',
       'keys.profileNone': 'no profile',
       'keys.profileHelp': 'A profile limits the key to the rules the set lists under that name.',
+      'keys.profileGone': 'Profile {name} is no longer available — choose a profile again',
       'keys.profileIs': 'profile: {name}',
       'keys.noteFor': 'Note for key {id}',
       'keys.notePh': 'note',
@@ -458,6 +471,8 @@
       'io.download': 'Download JSON',
       'io.copy': 'Copy',
       'io.regNote': '{serversW} · {setsW} · env and headers go out as written in the registry',
+      'io.regLoading': 'loading the registry…',
+      'io.regFail': 'could not load the registry: {msg}',
       'io.set': 'One set',
       'io.setHelp': 'The servers of the set only, in the shape other clients read. Keys and history stay here.',
       'io.importL': 'Import',
@@ -525,6 +540,7 @@
       'title.set': 'mcprig — набор {name}',
       'a11y.skip': 'Перейти к содержимому',
       'top.lang': 'Язык',
+      'top.logout': 'Выйти',
       'top.theme': 'Оформление',
       'theme.group': 'Тема',
       'theme.scheme': 'Цветовая схема',
@@ -563,7 +579,7 @@
       'head.copyFail': 'не удалось скопировать адрес',
       'head.key': 'Ключ',
       'head.keyOpen': 'вход без ключа',
-      'head.copyKey': 'Скопировать ключ',
+      'head.copyKey': 'Копировать префикс ключа',
       'head.noKey': 'ключа нет',
       'head.schemaTip': 'сколько контекста стоит перечень инструментов набора',
       'head.schemaLabel': 'Схема инструментов',
@@ -762,14 +778,17 @@
       'calls.ph': 'инструмент или клиент',
       'calls.onlyErr': 'только ошибки',
       'calls.thClient': 'Клиент',
-      'calls.unavailable': 'метрики вызовов недоступны: счётчики появятся после первого вызова',
+      'calls.unavailable': 'метрики вызовов недоступны',
+      'calls.unreachTitle': 'Вызовы недоступны',
+      'calls.unreachText': 'Журнал вызовов не прочитан: {why}',
+      'calls.partial': 'Показаны неполные данные: {why}',
       'calls.of': '{n} из {m}',
-      'calls.noMatch': 'ничего не найдено — ослабьте фильтр',
+      'calls.noMatch': 'среди загруженных вызовов совпадений нет',
       'calls.bad': 'ошибка',
       'calls.ok': 'ок',
       'calls.emptyText': 'Вызовы появятся здесь, как только набор начнёт их принимать.',
-      'calls.noMatchText': 'Вызовы есть: сбросьте поиск или снимите «только ошибки».',
-      'calls.more': 'Показать ещё',
+      'calls.noMatchText': 'Среди старых вызовов совпадения могут быть — нажмите «Показать ещё» ниже или сбросьте поиск и «только ошибки».',
+      'calls.more': 'Загрузить более старые',
       'calls.paused': 'автообновление приостановлено',
       'calls.resume': 'возобновить',
       'stats.today': 'Сегодня',
@@ -813,6 +832,11 @@
       'stats.resetFilters': 'Сбросить фильтры',
       'stats.unreach': 'нет ответа: {list}',
       'stats.stopped': 'набор не запущен: {list}',
+      'stats.historyErr': 'файлы истории не прочитаны: {list}',
+      'stats.unavailable': 'Данные недоступны',
+      'stats.loading': 'Загрузка истории…',
+      'stats.unavailableWhy': 'Историю не удалось прочитать — достоверных итогов нет.',
+      'stats.partial': 'Показаны неполные данные: {list}',
       'stats.fail': 'запрос статистики не удался: {msg}',
       'stats.more': 'ещё {n} — сузьте фильтр',
       'stats.colTip': '{label} · вызовов {n}',
@@ -883,7 +907,10 @@
       'tools.thTool': 'Инструмент',
       'tools.thState': 'Состояние',
       'tools.thAct': 'Действия',
+      'tools.emptyTitle': 'Инструментов пока нет',
       'tools.empty': 'набор ещё не показывал инструментов',
+      'tools.noMatchTitle': 'Под фильтры инструменты не попали',
+      'tools.noMatchText': 'Сбросьте поиск или выберите другой сервер, чтобы увидеть остальной каталог набора.',
       'tools.ok': 'одобрен',
       'tools.changed': 'изменился',
       'tools.approve': 'Одобрить',
@@ -896,6 +923,7 @@
       'keys.profile': 'Профиль',
       'keys.profileNone': 'без профиля',
       'keys.profileHelp': 'Профиль ограничивает ключ правилами, которые набор перечисляет под этим именем.',
+      'keys.profileGone': 'Профиль {name} больше недоступен — выберите профиль заново',
       'keys.profileIs': 'профиль: {name}',
       'keys.noteFor': 'Подпись для ключа {id}',
       'keys.notePh': 'подпись',
@@ -959,6 +987,8 @@
       'io.download': 'Скачать JSON',
       'io.copy': 'Скопировать',
       'io.regNote': '{serversW} · {setsW} · env и headers выгружаются так, как записаны в реестре',
+      'io.regLoading': 'загружаем реестр…',
+      'io.regFail': 'не удалось загрузить реестр: {msg}',
       'io.set': 'Один набор',
       'io.setHelp': 'Только серверы набора, в форме, которую читают другие клиенты. Ключи и история остаются здесь.',
       'io.importL': 'Импорт',
@@ -1299,6 +1329,7 @@
   var st = {
     sets: [], servers: [], sel: link.set || null,
     health: null, calls: null, kpi: null, env: null, logKey: '', logLines: null, logErr: '', errTimer: 0, busy: false, boot: !!link.set,
+    callsErr: '', kpiErr: '', keyProfile: '', keyProfileMissing: false, searchDraft: null, authMode: undefined,
     version: '',
     // issuedKey — ключ, показанный в плашке «показывается один раз»: плашку
     // гасит только его отзыв, чужой отзыв её не трогает
@@ -1312,7 +1343,11 @@
     list: link.page === 'sets' && !link.set,
     // host — что показать на обзоре хоста: серверы по каждому набору и
     // дескрипторы инструментов, ожидающие подтверждения
-    host: { servers: null, pending: null, busy: false, at: '' },
+    host: {
+      servers: null, pending: null, busy: false, at: '',
+      calls: [], callsErr: '', callsUnreachable: [], callsErrors: [],
+      kpi: null, kpiErr: ''
+    },
     // tools — дескрипторы выбранного набора целиком; toolsFilter — выбранный сервер,
     // toolsQuery — поиск по имени инструмента и сервера
     tools: null, toolsFilter: '', toolsQuery: '',
@@ -1337,12 +1372,12 @@
       period: link.period || 'today', set: statsSetFromUrl(),
       setFixed: queryGet('s-set') !== '',
       server: queryGet('s-server'), tool: queryGet('s-tool'), client: queryGet('s-client'),
-      seq: 0, data: null, facets: null, facetKey: ''
+      seq: 0, data: null, facets: null, facetKey: '', err: ''
     },
     // paged — открыта вторая страница вызовов: тикер её не перезаписывает.
     // callsSeq — номер загрузки первой страницы: ответ догрузки из прошлого
     // окна отбрасывается, иначе он допишется в уже заменённый список
-    callsMore: { paged: false, busy: false, full: false }, callsSeq: 0
+    callsMore: { paged: false, busy: false, full: false, err: '' }, callsSeq: 0
   };
 
   /* ---------- мелочи ---------- */
@@ -2144,7 +2179,11 @@
       if (q.server && r.server !== q.server) { return; }
       if (q.tool && r.tool !== q.tool) { return; }
       if (q.client && r.client !== q.client) { return; }
-      if (q.set && q.set !== 'all' && r.set !== q.set) { return; }
+      // set=all и set=* — все наборы; id:<id> — явный набор, включая legacy all
+      var sel = q.set || '';
+      var explicit = sel !== '' && sel !== '*' && sel !== 'all';
+      var setId = sel.indexOf('id:') === 0 ? sel.slice(3) : sel;
+      if (explicit && r.set !== setId) { return; }
       if (!first || t < first) { first = t; }
       mockAdd(totals, r, approx);
       mockAdd(at(tools, r.server + '\u0000' + r.tool), r, approx);
@@ -2226,15 +2265,25 @@
     clearTimeout(st.errTimer);
     clearTimeout(authPoll);
     closeAuth();
-    ioData = null;
+    ioRegSeq++;
+    ioData = null; ioRegBusy = false; ioRegErr = '';
+    promptText = ''; promptNotes = [];
     st.sets = []; st.servers = []; st.sel = null;
     st.health = null; st.calls = null; st.kpi = null; st.env = null;
+    st.callsErr = ''; st.kpiErr = '';
+    st.callsMore = { paged: false, busy: false, full: false, err: '' };
     st.tools = null; st.skills = null; st.mock = null; st.mockEnv = null;
-    st.st.data = null; st.st.facets = null; st.st.seq = 0;
+    st.st.data = null; st.st.facets = null; st.st.seq = 0; st.st.err = '';
     st.probeTools = {}; st.probeHealth = {}; st.setTools = {};
-    st.host = { servers: null, pending: null, busy: false, at: '' };
+    st.host = {
+      servers: null, pending: null, busy: false, at: '',
+      calls: [], callsErr: '', callsUnreachable: [], callsErrors: [],
+      kpi: null, kpiErr: ''
+    };
     st.issuedKey = ''; st.srvEditing = ''; st.skillEditing = '';
+    st.keyProfile = ''; st.keyProfileMissing = false; st.searchDraft = null;
     st.srvOauth = false; st.srvSecret = false; st.logKey = '';
+    var newKey = $('new-key'); if (newKey) { newKey.textContent = ''; }
     var bar = $('errbar');
     if (bar) { bar.hidden = true; }
     // открытые диалоги не должны остаться поверх истёкшей сессии; значения
@@ -2257,6 +2306,7 @@
     var crumb = $('crumb-set'); if (crumb) { crumb.textContent = '—'; }
     var ep = $('endpoint'); if (ep) { ep.textContent = '—'; }
     show($('copy'), false);
+    show($('logout'), false);
     if (!$('theme-menu').hidden) { closeThemeMenu(false); }
     var box = $('content');
     if (!box) { return; }
@@ -2307,6 +2357,7 @@
       st.sets = data.sets || [];
       st.servers = data.servers || [];
       st.version = data.version || '';
+      st.authMode = data.authMode;
       renderChrome();
       renderRail();
       renderServers(st.health);
@@ -2327,7 +2378,7 @@
         // список ключей жил до переключения вкладки, и отзыв ключа (он
         // проставляется через несколько секунд после остановки набора) не
         // появлялся в открытой панели
-        if (st.tab === 'keys') { renderKeys(current()); }
+        if (st.tab === 'keys') { renderKeys(current()); fillKeyProfiles(current()); }
         // каталог инструментов собирается, пока набор стартует: пустая таблица
         // на открытой вкладке сама не наполнялась
         var cur = current();
@@ -2343,6 +2394,7 @@
   // Шапка метрик не несёт: наборы и запущенные — в рейле, серверы реестра — в статусбаре.
   function renderChrome() {
     if (st.expired) { return; }
+    applyAuthMode(st.authMode);
     var none = st.sets.length === 0;
     $('status-counts').textContent = fmtN(st.servers.length) + ' ' + word(st.servers.length, 'server');
     $('f-updated').textContent = clock();
@@ -2767,6 +2819,13 @@
     setDelErr('');
     st.health = null;
     st.calls = null;
+    st.callsErr = '';
+    st.callsMore = { paged: false, busy: false, full: false, err: '' };
+    st.kpi = null;
+    st.kpiErr = '';
+    st.keyProfile = '';
+    st.keyProfileMissing = false;
+    st.searchDraft = null;
     st.probeTools = {};
     st.probeHealth = {};
     st.setTools = {};
@@ -2802,8 +2861,10 @@
     renderHead();
     renderServers(null);
     renderCalls(null);
+    renderKpis(null);
     renderLog([]);
     fillFilters();
+    if (st.page === 'sets' && !st.list) { revealActiveTab(); }
     // на #/stats/today набор известен только после /api/state: без этой строки
     // страница ждала пятнадцатисекундного тика и показывала пустоту
     if (st.page === 'stats') { loadStats(); }
@@ -2893,26 +2954,52 @@
     if (st.expired) { return Promise.resolve(); }
     if (!st.sel) { renderKpis(null); return; }
     var id = st.sel;
-    return get('/api/stats?set=' + encodeURIComponent(id) + '&period=7d&bucket=day')
+    return get('/api/stats?set=' + encodeURIComponent(statsSetParam(id)) + '&period=7d&bucket=day')
       .then(function (data) {
         if (id !== st.sel || st.expired) { return; }
+        st.kpiErr = '';
         st.kpi = data || null;
         renderKpis(st.kpi);
       })
-      .catch(function (e) { if (id === st.sel && !st.expired) { renderKpis(null); } fail(e.message, e); });
+      .catch(function (e) {
+        if (id === st.sel && !st.expired) {
+          st.kpi = null;
+          st.kpiErr = e.message || String(e);
+          renderKpis(null);
+        }
+        fail(e.message, e);
+      });
   }
 
   function renderKpis(data) {
     if (st.expired) { return; }
     var tot = data && data.totals;
-    $('k-calls').textContent = tot ? fmtN(tot.calls) : '—';
-    $('k-err').textContent = tot && tot.calls ? pct(tot.failures, tot.calls) : '—';
-    $('k-p50').textContent = tot && tot.calls ? ms(tot.p50ms) : '—';
-    $('k-p95').textContent = tot && tot.calls ? ms(tot.p95ms) : '—';
+    var unreach = (data && data.unreachable) || [];
+    var errs = (data && data.errors) || [];
+    var bad = unreach.length > 0 || errs.length > 0;
+    var err = st.kpiErr || '';
+    // Пустой ответ при ошибке истории — не ноль: прочерк вместо выдуманного нуля.
+    var usable = !!tot && !err && !(bad && !tot.calls);
+    $('k-calls').textContent = usable ? fmtN(tot.calls) : '—';
+    $('k-err').textContent = usable && tot.calls ? pct(tot.failures, tot.calls) : '—';
+    $('k-p50').textContent = usable && tot.calls ? ms(tot.p50ms) : '—';
+    $('k-p95').textContent = usable && tot.calls ? ms(tot.p95ms) : '—';
+    var warn = $('kpi-warn');
+    if (warn) {
+      var msg = '';
+      if (err) { msg = t('stats.unavailable') + ' · ' + t('stats.fail', { msg: err }); }
+      else if (bad) {
+        var sets = problemSets(unreach, errs, st.sel || '').join(', ');
+        msg = usable ? t('stats.partial', { list: sets || '?' })
+          : t('stats.unavailable') + (sets ? ' — ' + sets : '');
+      }
+      warn.textContent = msg;
+      show(warn, !!msg);
+    }
     // прочерк бледнее цифры: пустая полоса не притворяется нулём
     [].forEach.call(document.querySelectorAll('#kpis .kpi'), function (k) {
       var n = k.querySelector('.kpi-num');
-      n.classList.toggle('is-muted', !tot || n.textContent === '—');
+      n.classList.toggle('is-muted', !usable || n.textContent === '—');
     });
   }
 
@@ -3000,8 +3087,12 @@
       return get('/api/sets/' + encodeURIComponent(s.id) + '/tools')
         .then(function (d) { return (d && d.tools) || []; }).catch(function () { return null; });
     })).concat([
-      get('/api/stats?set=all&period=7d&bucket=day').catch(function () { return null; }),
-      get('/api/calls?limit=' + HOST_CALLS).catch(function () { return null; })
+      get('/api/stats?set=*&period=7d&bucket=day')
+        .then(function (d) { return d ? { data: d } : { err: t('calls.unavailable') }; })
+        .catch(function (e) { return { err: e.message || String(e) }; }),
+      get('/api/calls?limit=' + HOST_CALLS)
+        .then(function (d) { return d ? { data: d } : { err: t('calls.unavailable') }; })
+        .catch(function (e) { return { err: e.message || String(e) }; })
     ]);
     return Promise.all(jobs).then(function (out) {
       if (st.expired) { st.host.busy = false; return; }
@@ -3021,8 +3112,22 @@
       var mapKnown = out.slice(0, live.length).every(function (v) { return v !== null; });
       st.host.servers = mapKnown ? map : null;
       st.host.pending = pendingKnown ? pending : null;
-      st.host.kpi = stats;
-      st.host.calls = (calls && calls.calls) || [];
+      // Call-ошибки и partial-флаги храним отдельно от KPI/статистики: отказ
+      // /api/calls не должен выглядеть «вызовов пока нет» или затирать уже
+      // показанные строки.
+      var statsErr = stats && stats.err ? stats.err : '';
+      var statsData = stats && !statsErr ? stats.data : null;
+      st.host.kpi = statsData;
+      st.host.kpiErr = statsData ? '' : (statsErr || t('calls.unavailable'));
+      var callsData = calls && !calls.err ? calls.data : null;
+      if (calls && !calls.err && callsData) {
+        st.host.calls = callsData.calls || [];
+        st.host.callsUnreachable = callsData.unreachable || [];
+        st.host.callsErrors = callsData.errors || [];
+        st.host.callsErr = '';
+      } else {
+        st.host.callsErr = (calls && calls.err) || t('calls.unavailable');
+      }
       st.host.at = new Date().toISOString();
       st.host.busy = false;
       renderHost();
@@ -3048,9 +3153,12 @@
     tile('h-unchecked', map ? fmtN(rest) : '—');
     tile('h-failed', map ? fmtN(failed) : '—');
     tile('h-pending', st.host.pending == null ? '—' : fmtN(st.host.pending));
-    var tot = st.host.kpi && st.host.kpi.totals;
-    tile('h-calls', tot ? fmtN(tot.calls) : '—');
-    tile('h-err', tot && tot.calls ? pct(tot.failures, tot.calls) : '—');
+    var hk = st.host.kpi;
+    var htot = hk && hk.totals;
+    var hbad = !!(hk && ((hk.unreachable || []).length || (hk.errors || []).length));
+    var husable = !!htot && !(hbad && !htot.calls);
+    tile('h-calls', husable ? fmtN(htot.calls) : '—');
+    tile('h-err', husable && htot.calls ? pct(htot.failures, htot.calls) : '—');
     // плитка «выгрузки /tool-out» снята: размера и срока хранения API не отдаёт,
     // а прочерк в общей сетке читался как ноль. Пояснение — в подсказке статусбара
     tileWord('h-running', 'host.running', running, 'set');
@@ -3058,13 +3166,30 @@
     tileWord('h-ok', 'host.srvOk', map ? ok : null, 'server');
     tileWord('h-failed', 'host.srvFailed', map ? failed : null, 'server');
     tileWord('h-pending', 'host.pending', st.host.pending, 'tool');
-    tileWord('h-calls', 'host.calls', tot ? tot.calls : null, 'call');
+    tileWord('h-calls', 'host.calls', husable ? htot.calls : null, 'call');
     badTile('h-failed', !!map && failed > 0);
-    badTile('h-err', !!(tot && tot.calls && tot.failures));
+    badTile('h-err', !!(husable && htot.calls && htot.failures));
     [].forEach.call(document.querySelectorAll('#host-tiles .tile-num'), function (n) {
       n.classList.toggle('is-muted', n.textContent === '—');
     });
-    $('host-calls-note').textContent = st.host.at ? clock(st.host.at) : '';
+    var notes = [];
+    var kerr = st.host.kpiErr || '';
+    if (kerr) {
+      notes.push(t('stats.unavailable') + ' · ' + t('stats.fail', { msg: kerr }));
+    } else if (hbad) {
+      var hsets = problemSets(hk.unreachable || [], hk.errors || [], '').join(', ');
+      notes.push(husable ? t('stats.partial', { list: hsets || '?' }) : t('stats.unavailable'));
+    }
+    var cp = hostCallsProblem();
+    if (cp.err) {
+      notes.push(t('calls.unavailable') + (cp.err === t('calls.unavailable') ? '' : ' · ' + cp.err));
+    }
+    if (cp.partial) {
+      notes.push(t('calls.partial', { why: cp.why || '?' }));
+    }
+    var hostNote = st.host.at ? clock(st.host.at) : '';
+    if (notes.length) { hostNote += (hostNote ? ' · ' : '') + notes.join(' · '); }
+    $('host-calls-note').textContent = hostNote;
     renderHostSets();
     renderHostCalls();
   }
@@ -3134,10 +3259,35 @@
       });
   }
 
+  function hostCallsProblem() {
+    var err = st.host.callsErr || '';
+    var unreach = st.host.callsUnreachable || [];
+    var errs = st.host.callsErrors || [];
+    var partial = unreach.length > 0 || errs.length > 0;
+    var why = [];
+    if (err) { why.push(err); }
+    ([]).concat(errs, unreach).forEach(function (v) { if (v) { why.push(v); } });
+    return { err: err, partial: partial, why: why.join('; ') };
+  }
+
   function renderHostCalls() {
     if (st.expired) { return; }
     var rows = (st.host.calls || []).slice(0, HOST_SHOWN);
-    show($('host-calls-empty'), rows.length === 0);
+    var cp = hostCallsProblem();
+    var empty = $('host-calls-empty');
+    show(empty, rows.length === 0);
+    if (empty) {
+      var failed = rows.length === 0 && !!(cp.err || cp.partial);
+      var et = empty.querySelector('.empty-title');
+      var ex = empty.querySelector('.empty-text');
+      if (et) { et.textContent = failed ? t('calls.unreachTitle') : t('tail.empty'); }
+      if (ex) {
+        ex.textContent = failed
+          ? (cp.why && cp.why !== t('calls.unavailable')
+            ? t('calls.unreachText', { why: cp.why }) : t('calls.unavailable'))
+          : t('host.callsEmpty');
+      }
+    }
     // seq различает вызовы с одинаковым временем; без seq — кортеж полей плюс
     // счётчик повторов (без индекса i: новый вызов в начале не меняет ключи)
     var seen = {};
@@ -3768,6 +3918,12 @@
     return data;
   }
 
+  function uniqStrings(list) {
+    var out = [];
+    (list || []).forEach(function (v) { if (v && out.indexOf(v) < 0) { out.push(v); } });
+    return out;
+  }
+
   // низ таблицы вызовов: кнопка «ещё» на полной странице, пометка о паузе — после
   // догрузки. Обе живут в одной строке, поэтому она видна, если видна хоть одна.
   function syncCallsMore() {
@@ -3782,9 +3938,12 @@
     if (!st.sel) { return; }
     var id = st.sel, seq = ++st.callsSeq;
     st.callsMore.paged = false;
+    st.callsMore.err = '';
     return get('/api/calls?set=' + encodeURIComponent(id) + '&limit=' + CALLS_PAGE).then(function (data) {
       if (id !== st.sel || seq !== st.callsSeq || st.expired) { return; }
+      st.callsErr = '';
       st.calls = callsOf(data, id);
+      st.callsMore.err = '';
       // «Показать ещё» появляется, только если страница пришла полной
       st.callsMore.full = !!st.calls && st.calls.calls.length >= CALLS_PAGE;
       syncCallsMore();
@@ -3792,7 +3951,15 @@
       renderCalls(st.calls);
       renderHead();
       renderSetServers();
-    }).catch(function (e) { fail(e.message, e); });
+    }).catch(function (e) {
+      if (id !== st.sel || seq !== st.callsSeq || st.expired) { return; }
+      st.calls = null;
+      st.callsErr = e.message || String(e);
+      st.callsMore = { paged: false, busy: false, full: false, err: '' };
+      syncCallsMore();
+      renderCalls(null);
+      fail(e.message, e);
+    });
   }
 
   // Пока листают историю, первая страница не грузится, но счётчик инструментов
@@ -3823,19 +3990,40 @@
     var seq = st.callsSeq;
     var btn = $('calls-more');
     st.callsMore.busy = true;
+    st.callsMore.err = '';
     btn.disabled = true;
     return get('/api/calls?set=' + encodeURIComponent(id) + '&limit=' + CALLS_PAGE +
       '&before=' + encodeURIComponent(before) + cursor).then(function (page) {
       if (id !== st.sel || seq !== st.callsSeq || st.expired) { return; }
-      var rows = page ? callsOf(page, id).calls : [];
-      data.calls = data.calls.concat(rows);
       st.callsMore.paged = true;
-      st.callsMore.full = rows.length >= CALLS_PAGE;
+      if (!page) {
+        // Пустой/недостоверный ответ — не конец истории: строки остаются,
+        // кнопка «ещё» доступна, предупреждение видно.
+        st.callsMore.full = true;
+        st.callsMore.err = t('calls.unavailable');
+        renderCalls(data);
+        syncCallsMore();
+        return;
+      }
+      var filtered = callsOf(page, id);
+      var rows = filtered.calls || [];
+      data.calls = data.calls.concat(rows);
+      // Ошибки и недоступные наборы каждой страницы сохраняем и показываем
+      // вместе с уже загруженными вызовами; неполная страница не конец истории.
+      data.unreachable = uniqStrings((data.unreachable || []).concat(filtered.unreachable || []));
+      data.errors = uniqStrings((data.errors || []).concat(filtered.errors || []));
+      var pageBad = (filtered.unreachable || []).length > 0 || (filtered.errors || []).length > 0;
+      st.callsMore.full = rows.length >= CALLS_PAGE || pageBad;
       renderCalls(data);
       syncCallsMore();
     }).catch(function (e) {
       if (id !== st.sel || seq !== st.callsSeq || st.expired) { return; }
       // загруженное остаётся: плашка говорит о неудаче, а не отменяет список
+      st.callsMore.paged = true;
+      st.callsMore.full = true;
+      st.callsMore.err = e.message || String(e);
+      renderCalls(data);
+      syncCallsMore();
       fail(e.message, e);
     }).then(function () {
       st.callsMore.busy = false;
@@ -3855,7 +4043,7 @@
      нём нет), импорт принимает объект mcpServers — форму Claude Desktop и
      Cursor — или файл реестра. Наборы не импортируются: их делает панель. */
 
-  var ioData = null;
+  var ioData = null, ioRegBusy = false, ioRegErr = '', ioRegSeq = 0;
 
   function ioMsg(msg) {
     var box = $('io-err');
@@ -3936,35 +4124,66 @@
     sel.value = ids.indexOf(keep) >= 0 ? keep : ids.indexOf(st.sel) >= 0 ? st.sel : (ids[0] || '');
   }
 
+  // Выгрузка реестра читается заново и после импорта: иначе кнопки экспорта
+  // остаются включёнными со старым снимком (или без него) и молча ничего не делают.
+  function loadIoRegistry() {
+    var seq = ++ioRegSeq;
+    ioData = null;
+    ioRegErr = '';
+    ioRegBusy = true;
+    $('io-reg-dl').disabled = true;
+    $('io-reg-copy').disabled = true;
+    ioNote();
+    return get('/api/export/registry').then(function (d) {
+      if (seq !== ioRegSeq || st.expired) { return; }
+      ioRegBusy = false;
+      if (!d) { throw new Error(t('io.noData')); }
+      ioData = d;
+      ioNote();
+      $('io-reg-dl').disabled = false;
+      $('io-reg-copy').disabled = false;
+    }).catch(function (err) {
+      if (seq !== ioRegSeq || st.expired) { return; }
+      ioRegBusy = false;
+      ioRegErr = err.message || String(err);
+      ioNote();
+      ioMsg(ioRegErr);
+    });
+  }
+
+  // Импорт меняет реестр: старый запрос экспорта больше не должен вернуть
+  // доимпортный снимок и включить кнопки со старыми данными.
+  function invalidateIoRegistry() {
+    ioRegSeq++;
+    ioData = null;
+    ioRegBusy = false;
+    ioRegErr = '';
+    $('io-reg-dl').disabled = true;
+    $('io-reg-copy').disabled = true;
+    ioNote();
+  }
+
   function openIo() {
     if (st.expired) { return; }
     var dlg = $('io-dlg');
-    ioData = null;
     ioFillSets();
     ioMsg('');
     $('io-peek').textContent = '';
     $('io-file').value = '';
     $('io-text').value = '';
     $('io-add').disabled = true;
-    $('io-reg-note').textContent = '';
-    $('io-reg-dl').disabled = true;
-    $('io-reg-copy').disabled = true;
     if (!dlg.open) { dlg.showModal(); }
-    get('/api/export/registry').then(function (d) {
-      if (st.expired) { return; }
-      if (!d) { throw new Error(t('io.noData')); }
-      ioData = d;
-      ioNote();
-      $('io-reg-dl').disabled = false;
-      $('io-reg-copy').disabled = false;
-    }).catch(function (err) { ioMsg(err.message); });
+    loadIoRegistry();
   }
 
   // состав реестра словами: пересчитывается и при смене языка, пока диалог открыт
   function ioNote() {
-    if (!ioData) { return; }
+    var note = $('io-reg-note');
+    if (ioRegBusy) { note.textContent = t('io.regLoading'); return; }
+    if (ioRegErr) { note.textContent = t('io.regFail', { msg: ioRegErr }); return; }
+    if (!ioData) { note.textContent = ''; return; }
     var n = (ioData.servers || []).length, m = (ioData.sets || []).length;
-    $('io-reg-note').textContent = t('io.regNote', {
+    note.textContent = t('io.regNote', {
       serversW: fmtN(n) + ' ' + word(n, 'server'),
       setsW: fmtN(m) + ' ' + word(m, 'set')
     });
@@ -4096,9 +4315,10 @@
         }
         $('io-peek').textContent = parts.join(' · ');
         $('io-peek').className = 'form-alert form-alert-ok';
-        // реестр хоста изменился — и селект наборов, и дровер должны знать сразу
-        ioData = null;
-        return loadState();
+        // реестр хоста изменился — старый снимок экспорта инвалидируется сразу,
+        // а свежий перечитывается после обновления состояния
+        invalidateIoRegistry();
+        return loadState().then(function () { return loadIoRegistry(); });
       })
       .catch(function (err) { ioMsg(t('io.fail', { msg: err.message })); })
       .then(function () { btn.disabled = false; });
@@ -4106,10 +4326,25 @@
 
   /* ---------- вкладка «Вызовы» ---------- */
 
+  // Плашка недоступной или неполной истории вызовов: index.html её не несёт,
+  // узел создаётся один раз рядом с пустым состоянием.
+  function callsAlert() {
+    var node = document.getElementById('calls-alert');
+    if (!node) {
+      node = el('p', 'form-alert form-alert-warn');
+      node.id = 'calls-alert';
+      node.setAttribute('role', 'status');
+      var note = $('calls-note');
+      note.parentNode.insertBefore(node, note);
+    }
+    return node;
+  }
+
   function renderCalls(data) {
     if (st.expired) { return; }
     var box = $('calls-body');
     var note = $('calls-note');
+    var alert = callsAlert();
 
     // Раскрытые причины и фокус переживают пересборку таблицы (такт 5 с):
     // строка опознаётся по dataset.key, а не по позиции в DOM.
@@ -4132,9 +4367,27 @@
     if (!data) {
       box.replaceChildren();
       $('calls-count').textContent = cnt(0, 'call');
+      show(alert, false);
       show(note, true);
-      note.querySelector('.empty-text').textContent = t('calls.unavailable');
+      note.querySelector('.empty-title').textContent = t('calls.unreachTitle');
+      note.querySelector('.empty-text').textContent = st.callsErr
+        ? t('calls.unreachText', { why: st.callsErr }) : t('calls.unavailable');
       return;
+    }
+
+    // Ответ 200 с unreachable/errors — не пустой журнал: часть истории может
+    // быть доступна, её оставляем и показываем предупреждение рядом.
+    var unreach = data.unreachable || [];
+    var errs = data.errors || [];
+    var bad = unreach.length > 0 || errs.length > 0;
+    // Ошибки и недоступные наборы не прячут друг друга: в предупреждении видны оба.
+    var why = errs.concat(unreach).filter(function (v) { return !!v; }).join('; ');
+    // Отказ догрузки/пустая недостоверная страница — отдельное состояние от
+    // ошибок первого ответа; строки остаются, предупреждение видно.
+    var pageErr = st.callsMore && st.callsMore.err ? st.callsMore.err : '';
+    if (pageErr) {
+      bad = true;
+      why = why ? why + '; ' + pageErr : pageErr;
     }
 
     var term = ($('q').value || '').trim().toLowerCase();
@@ -4206,6 +4459,16 @@
 
     $('calls-count').textContent = rows.length === all.length
       ? cnt(all.length, 'call') : t('calls.of', { n: fmtN(rows.length), m: fmtN(all.length) });
+    // Недоступный журнал без строк — отдельное состояние, не «вызовов пока нет».
+    if (bad && rows.length === 0) {
+      show(alert, false);
+      show(note, true);
+      note.querySelector('.empty-title').textContent = t('calls.unreachTitle');
+      note.querySelector('.empty-text').textContent = t('calls.unreachText', { why: why });
+      return;
+    }
+    show(alert, bad);
+    if (bad) { alert.textContent = t('calls.partial', { why: why }); }
     show(note, rows.length === 0);
     // фильтр врёт о причине: пустой набор и «всё отсеяно» — разные вещи
     var filtered = !!(term || onlyErr);
@@ -4521,6 +4784,7 @@
     if (st.expired) { return; }
     renderSetTiles();
     var q = (st.toolsQuery || '').trim().toLowerCase();
+    var filtered = !!(q || st.toolsFilter);
     var rows = (st.tools || []).filter(function (r) {
       if (st.toolsFilter && r.server !== st.toolsFilter) { return false; }
       if (!q) { return true; }
@@ -4529,6 +4793,11 @@
     });
     $('tools-count').textContent = cnt(rows.length, 'tool');
     show($('tools-empty'), rows.length === 0);
+    if (rows.length === 0) {
+      // «каталог пуст» и «фильтры ничего не нашли» — разные состояния
+      $('tools-empty-h').textContent = t(filtered ? 'tools.noMatchTitle' : 'tools.emptyTitle');
+      $('tools-empty-text').textContent = t(filtered ? 'tools.noMatchText' : 'tools.empty');
+    }
     sync($('lock-body'), rows, function (r) { return r.server + '/' + r.tool; },
       function () {
         var tr = el('tr');
@@ -4600,8 +4869,16 @@
     return period === 'today' ? 'hour' : period === 'archive' ? 'month' : 'day';
   }
 
+  // Канонический API-селектор: "*" — все наборы, "id:all" — явный старый
+  // набор all (set=all в API означает агрегат), иначе id набора.
+  function statsSetParam(id) {
+    if (!id || id === '*') { return '*'; }
+    if (id === 'all') { return 'id:all'; }
+    return id;
+  }
+
   function statsPath(filters) {
-    var p = '/api/stats?set=' + encodeURIComponent(st.st.set || 'all') +
+    var p = '/api/stats?set=' + encodeURIComponent(statsSetParam(st.st.set)) +
       '&period=' + st.st.period + '&bucket=' + bucketOf(st.st.period);
     if (filters) {
       if (st.st.server) { p += '&server=' + encodeURIComponent(st.st.server); }
@@ -4629,7 +4906,7 @@
     // дал бы чужие числа и лишний запрос — срез приедет после select()
     if (!st.sets.length) { return Promise.resolve(); }
     var seq = ++st.st.seq;
-    var key = st.st.period + '|' + (st.st.set || 'all');
+    var key = st.st.period + '|' + statsSetParam(st.st.set);
     var base;
     if (key === st.st.facetKey && st.st.facets) {
       base = Promise.resolve(null);
@@ -4657,8 +4934,9 @@
       return data || get(statsPath(true));
     }).then(function (data) {
       if (seq !== st.st.seq || st.expired) { return; }
+      st.st.err = '';
       st.st.data = data || null;
-      renderStats(data);
+      renderStats(st.st.data);
     }).catch(function (e) {
       if (seq === st.st.seq && !st.expired) { statsFail(e); }
     });
@@ -4666,8 +4944,8 @@
 
   function statsFail(e) {
     st.st.data = null;
+    st.st.err = e.message || String(e);
     renderStats(null);
-    $('stats-empty-why').textContent = t('stats.fail', { msg: e.message });
   }
 
   function setPeriod(p, fromUrl) {
@@ -4729,33 +5007,87 @@
 
   function cnt(n, w) { return fmtN(n) + ' ' + word(n, w); }
 
+  // Имена наборов с нечитанной историей: unreachable приходит id, errors общего
+  // среза — строками «id: причина»; одиночный срез несёт свой id в контексте.
+  function problemSets(unreach, errs, own) {
+    var names = [];
+    var add = function (id) {
+      if (!id) { return; }
+      var name = setName(id);
+      if (names.indexOf(name) < 0) { names.push(name); }
+    };
+    (unreach || []).forEach(add);
+    (errs || []).forEach(function (line) {
+      var i = line.indexOf(': ');
+      var prefix = i > 0 ? line.slice(0, i) : '';
+      var known = st.sets.some(function (s) { return s.id === prefix || s.name === prefix; });
+      if (known) { add(prefix); } else if (own) { add(own); }
+    });
+    return names;
+  }
+
   function renderStats(d) {
     if (st.expired) { return; }
-    var tot = (d && d.totals) || { calls: 0 };
+    var emptyTitle = $('stats-empty-h');
+    var emptyWhy = $('stats-empty-why');
+    var err = st.st.err || '';
+    if (!d) {
+      show($('stats-empty'), true);
+      show($('s-chart-block'), false);
+      show($('s-grid'), false);
+      show($('stats-unreach'), false);
+      emptyTitle.textContent = t(err ? 'stats.unavailable' : 'stats.loading');
+      emptyWhy.textContent = err ? t('stats.fail', { msg: err }) : '';
+      $('s-meta').textContent = '';
+      $('s-range').textContent = '';
+      return;
+    }
+    var tot = d.totals || { calls: 0 };
     var empty = !tot.calls;
     show($('stats-empty'), empty);
     show($('s-chart-block'), !empty);
     show($('s-grid'), !empty);
 
-    var unreach = (d && d.unreachable) || [];
+    var unreach = d.unreachable || [];
+    var errs = (d && d.errors) || [];
+    var bad = unreach.length > 0 || errs.length > 0;
     // остановленный набор — состояние, а не отказ: тон предупреждающий, а не красный
     var live = unreach.some(function (id) {
       var s = st.sets.filter(function (x) { return x.id === id; })[0];
       return !!(s && s.runtime && s.runtime.running);
     });
-    show($('stats-unreach'), unreach.length > 0);
+    var badSets = bad ? problemSets(unreach, errs, st.st.set) : [];
+    var alerts = [];
+    if (bad && !empty) {
+      alerts.push(t('stats.partial', { list: badSets.join(', ') || '?' }));
+    }
+    if (unreach.length) {
+      alerts.push(t(live ? 'stats.unreach' : 'stats.stopped', { list: unreach.join(', ') }));
+    }
+    // Ошибки чтения файлов истории приходят отдельно от unreachable, в том
+    // числе при частичном ответе: доступные числа остаются, предупреждение видно.
+    if (errs.length) {
+      alerts.push(t('stats.historyErr', { list: errs.join('; ') }));
+    }
+    show($('stats-unreach'), alerts.length > 0);
     $('stats-unreach').className = 'form-alert' + (live ? '' : ' form-alert-warn');
-    $('stats-unreach').textContent = unreach.length
-      ? t(live ? 'stats.unreach' : 'stats.stopped', { list: unreach.join(', ') }) : '';
+    $('stats-unreach').textContent = alerts.join(' · ');
 
     if (empty) {
       var narrowed = !!(st.st.server || st.st.tool || st.st.client);
-      $('stats-empty-why').textContent = narrowed
-        ? t('stats.emptyFilters') : t('stats.emptyPeriod', { p: periodName(st.st.period) });
+      if (bad) {
+        emptyTitle.textContent = t('stats.unavailable');
+        emptyWhy.textContent = t('stats.unavailableWhy');
+      } else {
+        emptyTitle.textContent = t('stats.emptyStrong');
+        emptyWhy.textContent = narrowed
+          ? t('stats.emptyFilters') : t('stats.emptyPeriod', { p: periodName(st.st.period) });
+      }
       $('s-meta').textContent = '';
       $('s-range').textContent = '';
       return;
     }
+    emptyTitle.textContent = t('stats.emptyStrong');
 
     var meta = t('stats.meta', {
       calls: fmtN(tot.calls), callsW: word(tot.calls, 'call'),
@@ -5007,7 +5339,16 @@
     svg.setAttribute('aria-describedby', 'chart-desc');
   }
 
-  function applyTab(name) {
+  // Узкая полоса вкладок прокручивается: активная вкладка прямой ссылки или
+  // смены маршрута должна оказаться в видимой части полосы.
+  function revealActiveTab() {
+    var btn = $('tabbtn-' + st.tab);
+    if (btn && btn.scrollIntoView) {
+      btn.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+  }
+
+  function applyTab(name, reveal) {
     if (st.expired) { return; }
     TABS.forEach(function (tab) {
       var btn = $('tabbtn-' + tab);
@@ -5017,6 +5358,7 @@
       btn.tabIndex = on ? 0 : -1;
       show($('tab-' + tab), on);
     });
+    if (reveal && name) { revealActiveTab(); }
   }
 
   /* ---------- вкладки набора ----------
@@ -5027,7 +5369,7 @@
     if (st.expired) { return; }
     if (TABS.indexOf(name) < 0) { name = 'overview'; }
     st.tab = name;
-    applyTab(name);
+    applyTab(name, true);
     setTitle();
     afterTab(name);
     // адрес пишется только на странице набора — на соседних вкладок не видно.
@@ -5081,6 +5423,31 @@
     }
   }
 
+  // Черновик Search переживает смену языка: relang снимает поля до
+  // перерисовки, renderSearch возвращает их обратно для того же набора.
+  function captureSearchDraft() {
+    var set = current();
+    if (!set) { return null; }
+    return {
+      set: set.id,
+      dense: $('search-dense').checked,
+      rerank: $('search-rerank').checked,
+      prewarm: $('search-prewarm').checked,
+      autostart: $('search-autostart').checked,
+      resume: $('search-resume').checked,
+      values: SEARCH_FIELDS.map(function (id) { return $(id).value; })
+    };
+  }
+
+  function applySearchDraft(d) {
+    $('search-dense').checked = !!d.dense;
+    $('search-rerank').checked = !!d.rerank;
+    $('search-prewarm').checked = !!d.prewarm;
+    $('search-autostart').checked = !!d.autostart;
+    $('search-resume').checked = !!d.resume;
+    SEARCH_FIELDS.forEach(function (id, i) { $(id).value = d.values[i] || ''; });
+  }
+
   function renderSearch() {
     if (st.expired) { return; }
     var set = current();
@@ -5100,6 +5467,11 @@
     $('search-autostart').checked = !!set.autostart;
     $('search-resume').checked = !!set.resume;
     $('search-idle').value = set.idle_timeout || '';
+    if (st.searchDraft && st.searchDraft.set === set.id) {
+      applySearchDraft(st.searchDraft);
+    } else if (st.searchDraft) {
+      st.searchDraft = null;
+    }
     searchWhen();
     clearSearchInvalid();
     show($('search-err'), false);
@@ -5171,6 +5543,7 @@
       set.autostart = body.autostart;
       set.resume = body.resume;
       set.idle_timeout = idle || undefined;
+      st.searchDraft = null;
       renderSearch();
       msgBox.textContent = t('search.saved');
       show(msgBox, true);
@@ -5184,6 +5557,7 @@
       var failed = view && (apiErrText(view.reloadError) || (view.failed && apiErrText(view.failed[set.id])));
       var stopped = !(view && view.runtime && view.runtime.running);
       return loadState().then(function () {
+        st.searchDraft = null;
         renderSearch();
         if (failed) { errBox.textContent = failed; show(errBox, true); }
         else {
@@ -5741,7 +6115,7 @@
     var set = current();
     if (!set) { return; }
     renderKeys(set);
-    fillKeyProfiles(set);
+    fillKeyProfiles(set, true);
     show($('new-key-box'), false);
     // одноразовый токен не остаётся в скрытом DOM при возврате во вкладку
     $('new-key').textContent = '';
@@ -5752,19 +6126,50 @@
 
   // Профиль — сужение прав, записанное в наборе: панель знает только имена,
   // правила читает демон. Нет профилей — нет и селектора.
-  function fillKeyProfiles(set) {
+  function fillKeyProfiles(set, reset) {
     if (st.expired) { return; }
     var names = (set && set.profiles) || [];
     var sel = $('key-profile');
+    var wasGone = !!st.keyProfileMissing;
+    if (reset) { st.keyProfile = ''; }
+    if (reset) { st.keyProfileMissing = false; }
+    var want = st.keyProfile || '';
     sel.textContent = '';
-    if (!names.length) { show($('key-profile-field'), false); return; }
+    if (!names.length && !(want && names.indexOf(want) < 0)) {
+      st.keyProfile = '';
+      st.keyProfileMissing = false;
+      if (wasGone) { show($('keys-warn'), false); }
+      show($('key-profile-field'), false);
+      return;
+    }
     var none = sel.appendChild(el('option', '', t('keys.profileNone')));
     none.value = '';
     names.forEach(function (name) {
       var opt = sel.appendChild(el('option', '', name));
       opt.value = name;
     });
-    sel.value = '';
+    if (want && names.indexOf(want) < 0) {
+      // Выбранного профиля больше нет (в том числе удалён последний): показываем
+      // причину и не даём выдать ключ, пока человек явно не выберет «без профиля»
+      // или другой профиль. Состояние переживает тик и смену языка.
+      var gone = sel.appendChild(el('option', '', t('keys.profileGone', { name: want })));
+      gone.value = want;
+      gone.disabled = true;
+      sel.value = want;
+      st.keyProfileMissing = true;
+      show($('key-profile-field'), true);
+      var warnBox = $('keys-warn');
+      if (warnBox) {
+        warnBox.className = 'form-alert form-alert-warn';
+        warnBox.textContent = t('keys.profileGone', { name: want });
+        show(warnBox, true);
+      }
+      return;
+    }
+    sel.value = names.indexOf(want) >= 0 ? want : '';
+    st.keyProfile = sel.value;
+    st.keyProfileMissing = false;
+    if (wasGone) { show($('keys-warn'), false); }
     show($('key-profile-field'), true);
   }
 
@@ -5869,6 +6274,7 @@
     // таблица Tools и форма Search собираются кодом — без этого язык в них отставал
     fillToolsServers(st.tools || []);
     renderTools();
+    if (st.tab === 'search') { st.searchDraft = captureSearchDraft(); }
     renderSearch();
     // список ключей перерисовывается, а выданный токен в #new-key-box остаётся:
     // смена языка не должна съедать секрет, показанный один раз
@@ -5916,6 +6322,9 @@
   // s-set=all — явные «все наборы» (пустой параметр неотличим от «не задан»).
   function statsSetFromUrl() {
     var v = queryGet('s-set');
+    // id:all — явный выбор старого набора с id all: голое all в адресе
+    // исторически означает «все наборы».
+    if (v.indexOf('id:') === 0) { return v.slice(3); }
     return v === 'all' ? '' : v;
   }
 
@@ -5928,6 +6337,7 @@
     try {
       var u = new URL(location.href);
       var set = st.st.set || (st.st.setFixed ? 'all' : '');
+      if (st.st.set === 'all') { set = 'id:all'; }
       if (set) { u.searchParams.set('s-set', set); } else { u.searchParams.delete('s-set'); }
       if (st.st.server) { u.searchParams.set('s-server', st.st.server); } else { u.searchParams.delete('s-server'); }
       if (st.st.tool) { u.searchParams.set('s-tool', st.st.tool); } else { u.searchParams.delete('s-tool'); }
@@ -5943,7 +6353,7 @@
     if (routeOf(location.hash).page !== 'stats') { return; }
     var setParam = queryGet('s-set');
     var next = {
-      set: setParam === '' ? (st.sel || '') : (setParam === 'all' ? '' : setParam),
+      set: setParam === '' ? (st.sel || '') : statsSetFromUrl(),
       setFixed: setParam !== '',
       server: queryGet('s-server'), tool: queryGet('s-tool'), client: queryGet('s-client')
     };
@@ -6461,11 +6871,13 @@
   });
 
   $('io-reg-dl').addEventListener('click', function () {
-    if (ioData) { download('mcprig-registry.json', ioData); }
+    if (!ioData) { loadIoRegistry(); return; }
+    download('mcprig-registry.json', ioData);
   });
 
   $('io-reg-copy').addEventListener('click', function () {
-    if (ioData) { copyText(JSON.stringify(ioData, null, 2), this); }
+    if (!ioData) { loadIoRegistry(); return; }
+    copyText(JSON.stringify(ioData, null, 2), this);
   });
 
   $('io-set-dl').addEventListener('click', function () {
@@ -6643,12 +7055,32 @@
 
   // Подпись уходит в теле выдачи: ключ получает её тем же запросом, и набор
   // перезагружается один раз, а не дважды.
+  $('key-profile').addEventListener('change', function () {
+    st.keyProfile = this.value;
+    var set = current();
+    var names = (set && set.profiles) || [];
+    if (!(st.keyProfile && names.indexOf(st.keyProfile) < 0) && st.keyProfileMissing) {
+      st.keyProfileMissing = false;
+      var warnBox = $('keys-warn');
+      if (warnBox) { warnBox.textContent = ''; show(warnBox, false); }
+    }
+  });
+
   $('key-form').addEventListener('submit', function (e) {
     e.preventDefault();
     var set = current();
     if (!set || st.busy) { return busyNote(); }
     var label = $('key-label').value.trim();
     var profile = $('key-profile').value;
+    var names = set.profiles || [];
+    var warnBox = $('keys-warn');
+    if (st.keyProfile && names.indexOf(st.keyProfile) < 0) {
+      warnBox.className = 'form-alert form-alert-warn';
+      warnBox.textContent = t('keys.profileGone', { name: st.keyProfile });
+      show(warnBox, true);
+      $('key-profile').focus();
+      return;
+    }
     var body = {};
     if (profile) { body.profile = profile; }
     if (label) { body.label = label; }
@@ -6656,7 +7088,6 @@
     st.busy = true;
     btn.disabled = true;
     show($('keys-warn'), false);
-    var warnBox = $('keys-warn');
     warnBox.className = 'form-alert';
     warnBox.textContent = t('keys.issuing');
     show(warnBox, true);
@@ -6756,6 +7187,32 @@
     save.hidden = e.target.value.trim() === ((stored && stored.label) || '');
   });
 
+  /* ---------- выход из парольной панели ---------- */
+
+  // authMode приходит из /api/state: парольная сессия есть только в режимах
+  // password и proxy+password; открытая и прокси-панель выхода не имеют.
+  function applyAuthMode(mode) {
+    var login = mode === undefined ? true
+      : mode === 'password' || mode === 'proxy+password';
+    show($('logout'), login);
+  }
+
+  function logout() {
+    var btn = $('logout');
+    if (btn) { btn.disabled = true; }
+    send('POST', '/api/logout', null, true).then(function () {
+      // сессионная cookie уже очищена; DOM/состояние/секреты убираем до
+      // перехода и заменяем запись истории, чтобы BFCache не показал панель
+      expireSession();
+      location.replace('/login');
+    }).catch(function (e) {
+      if (btn) { btn.disabled = false; }
+      fail(e.message, e);
+    });
+  }
+
+  $('logout').addEventListener('click', logout);
+
   /* ---------- цикл обновления ---------- */
 
   function every(ms, fn) { setInterval(function () { if (!document.hidden && !st.expired) { fn(); } }, ms); }
@@ -6780,7 +7237,7 @@
   // Иначе ссылка на #/set/x/logs мигала бы чужим обзором до первого ответа
   if (st.page === 'stats') { setPeriod(st.st.period, true); }
   applyPage(st.page);
-  applyTab(st.sel ? st.tab : null);
+  applyTab(st.sel ? st.tab : null, true);
   // первый запрос состояния без обработки отказа останавливал ВСЕ таймеры:
   // они живут в .then ниже, и панель замирала до перезагрузки
   loadState().catch(function (e) { fail(e.message, e); }).then(function () {

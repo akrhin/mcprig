@@ -390,3 +390,42 @@ func TestSweepDoesNotFollowSymlinkedToolOutDirs(t *testing.T) {
 		})
 	}
 }
+
+// R10 item 2: the .raw dump-kind sidecar dies with its dump, an orphan .raw is
+// swept, and Usage counts only the dump bodies.
+func TestSweepRemovesRawSidecarWithDump(t *testing.T) {
+	base := t.TempDir()
+	dir := Dir(base)
+	old := put(t, dir, "old.txt", 10, 25*time.Hour)
+	put(t, dir, "old.owner", 7, 26*time.Hour)
+	put(t, dir, "old.raw", 20, 26*time.Hour)
+	fresh := put(t, dir, "fresh.txt", 5, time.Minute)
+	put(t, dir, "fresh.owner", 7, time.Minute)
+	put(t, dir, "fresh.raw", 20, time.Minute)
+	orphan := put(t, dir, "orphan.raw", 20, time.Minute)
+
+	rep, err := Sweep(base, Config{TTL: 24 * time.Hour, Max: 1 << 20}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Removed != 1 || rep.Freed != 10 {
+		t.Fatalf("отчёт: %+v", rep)
+	}
+	for _, path := range []string{old, OwnerPath(old), RawPath(old), orphan} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("%s остался: %v", path, err)
+		}
+	}
+	for _, path := range []string{fresh, OwnerPath(fresh), RawPath(fresh)} {
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("%s удалён: %v", path, err)
+		}
+	}
+	size, count, _, err := Usage(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 || size != 5 {
+		t.Fatalf("Usage = size %d count %d, want 5/1 (sidecar не считается)", size, count)
+	}
+}

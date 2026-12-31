@@ -1443,7 +1443,9 @@ func TestListServersShowsRouteToolsApproval(t *testing.T) {
 	m := testManager(cfg, &dials, 0)
 	m.LockPath = filepath.Join(t.TempDir(), "tools.lock.json")
 	t.Cleanup(func() { _ = m.Close() })
-	m.storeTools(m.find("alpha"), []*mcp.Tool{{Name: "echo"}, {Name: "danger-zone"}})
+	if err := m.storeTools(context.Background(), m.find("alpha"), []*mcp.Tool{{Name: "echo"}, {Name: "danger-zone"}}); err != nil {
+		t.Fatalf("storeTools: %v", err)
+	}
 
 	cs := clientFor(t, m.Server())
 	res := call(t, cs, "list_servers", nil)

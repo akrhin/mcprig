@@ -13,10 +13,14 @@ The nine non-test files:
   trimmed), mutual exclusion and env fallback resolved by `resolvePanelCreds`
   (`panel.go:49-80`).
 - `status.go` — one-shot panel snapshot, human table and `-json` (`usageError`
-  and `—`/`ошибка: …` when `/api/calls` fails).
+  and `—`/`ошибка: …` when `/api/calls` fails or answers `unreachable`/`errors`;
+  an empty journal is not an error; `setUsage` `status.go:190`).
 - `logs.go` — tail/follow of a set's or server's log via the panel; returns an
   error (nonzero exit) when writing to stdout fails.
-- `warm.go` — pre-fill a set's tool cache over HTTP or in-process.
+- `warm.go` — pre-fill a set's tool cache over HTTP or in-process; a direct
+  `-url` without a token tries anonymous access (`warmEndpoint` `warm.go:150`),
+  an explicit unreadable `-token-file` fails before connecting, and HTTP 401
+  returns the key hint (`warmConnectError` `warm.go:178`).
 - `approve.go` — approve a changed tool descriptor, or with `-skill` a changed
   downstream skill manifest, through the panel API. `--skill` treats a non-empty
   `reloadError` from `/api/sets/<id>/skills/approve` as an error (exit `1`, the
@@ -26,7 +30,13 @@ The nine non-test files:
   on a repeated-approval `409`, and exits `0` on `all:true` with empty `approved`.
 - `auth.go` — interactive OAuth login outside any client request.
 - `init.go` — print a client config fragment; writes nothing.
-- `doctor.go` — read-only health report over files, registry, ports, `bwrap`.
+- `doctor.go` — read-only health report over files, registry, ports, `bwrap`:
+  enabled/unusable server counts (`пригодных N`, `serverConfigProblems`
+  `doctor.go:287`), `oauth.ValidateStore` per set, sandbox over config-or-registry
+  servers (`effectiveServers` `doctor.go:482`), legacy token-only keys via
+  `registry.CanonicalKeys`, TLS pair loading and HTTPS panel probe trusting the
+  configured certificate (`panelTLSConfig` `doctor.go:658`), and the
+  `MCPRIG_AUTH=off` warning driven by `AuthOff` even when a password is set.
 
 Top-level subcommands (dispatch: `parseCommand`, `main.go:218-320`):
 
@@ -82,6 +92,23 @@ and wraps it with `internal/httplisten` (`runServeConfig` main.go:368); `status`
 `warm`, `approve` are HTTP clients of the panel API; `doctor` reads
 `registry.json`, the config and probes sockets (`auth` is
 `internal/downstream` with a print-only browser, auth.go:106-113).
+
+- **R4/R6 `doctor` (2026-12-31).** `panelTLSIdentities` (`doctor.go:672`)
+  returns the configured identities: the local dial identity (`MCPRIG_HOST`
+  when not wildcard/empty, else loopback) and, for an `https`
+  `MCPRIG_PUBLIC_URL`, its hostname; `panelTLSServerName` (`doctor.go:692`)
+  picks the first identity covered by a SAN in the leaf from
+  `MCPRIG_TLS_CERT` (local preferred), falling back to the local identity so a
+  mismatched certificate still fails verification. `panelTLSConfig`
+  (`doctor.go:710`) pins `RootCAs` to that pair, keeps TLS >= 1.2, chain and
+  hostname verification on, and never sets `InsecureSkipVerify`, so both a
+  DNS-only public SAN and a local `127.0.0.1` SAN behind a TLS proxy with a
+  separate public certificate pass while foreign or wrong-name certificates
+  fail. `checkSandbox` (`doctor.go:459`) reports a
+  problem only for enabled fail-closed bwrap (`onUnavailable=deny`/default)
+  and a warning with exit 0 for disabled or `warn`/`allow` servers.
+  `internal/oauth/store.go:117` reports a corrupt `oauth.json` as a safe
+  format category without echoing decoder values.
 
 ## Flow
 

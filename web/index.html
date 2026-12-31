@@ -100,6 +100,7 @@
         </label>
 
         <span class="who" title="admin"><span class="who-initial" aria-hidden="true">A</span><span class="who-name">admin</span></span>
+        <button class="btn btn-ghost btn-sm who-out" type="button" id="logout" hidden data-i18n="top.logout">Logout</button>
       </div>
     </header>
 
@@ -230,7 +231,7 @@
           <span class="meta-pair">
             <span class="meta-label" data-i18n="head.key">Key</span>
             <code class="mono key-val" id="key" translate="no">—</code>
-            <button class="ghost-icon" type="button" id="key-copy" aria-label="Copy key" data-i18n-title="head.copyKey" data-i18n-aria="head.copyKey">
+            <button class="ghost-icon" type="button" id="key-copy" aria-label="Copy key prefix" title="Copy key prefix" data-i18n-title="head.copyKey" data-i18n-aria="head.copyKey">
               <svg class="od-icon ico-15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>
             </button>
             <code class="mono meta-mark" id="key-mark" hidden data-i18n-title="head.keyMarkTip">—</code>
@@ -296,6 +297,7 @@
             <span class="kpi-label" data-i18n="kpi.p95">p95</span>
           </div>
         </div>
+        <p class="form-alert form-alert-warn" id="kpi-warn" role="status" hidden></p>
       </section>
 
       <section id="tab-servers" role="tabpanel" aria-labelledby="tabbtn-servers" tabindex="0" hidden>
@@ -396,7 +398,10 @@
               <tbody id="lock-body"></tbody>
             </table>
           </div>
-          <p class="empty" id="tools-empty" hidden data-i18n="tools.empty">this set has not listed any tools yet</p>
+          <div class="empty" id="tools-empty" hidden>
+            <p class="empty-title" id="tools-empty-h" data-i18n="tools.emptyTitle">No tools yet</p>
+            <p class="empty-text" id="tools-empty-text" data-i18n="tools.empty">this set has not listed any tools yet</p>
+          </div>
         </section>
       </section>
 

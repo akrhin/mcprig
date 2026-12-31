@@ -33,12 +33,12 @@ func TestCleanExitDoesNotRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer logFile.Close()
-	p := &process{cmd: cmd, pid: cmd.Process.Pid, done: make(chan struct{})}
+	p := &process{cmd: cmd, pid: cmd.Process.Pid, done: make(chan struct{}), writer: &logWriter{file: logFile}}
 	rt.mu.Lock()
 	rt.procs["clean"] = p
 	rt.mu.Unlock()
 
-	rt.wait("clean", &registry.Set{ID: "clean", Port: freePort(t)}, nil, p, logFile)
+	rt.wait("clean", &registry.Set{ID: "clean", Port: freePort(t)}, nil, p)
 
 	rt.mu.Lock()
 	restarts := p.restarts

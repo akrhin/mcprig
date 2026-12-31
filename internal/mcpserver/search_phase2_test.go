@@ -31,7 +31,7 @@ func TestPhase2VectorCacheFailureWarnsOnce(t *testing.T) {
 
 	warm := func(fp string) {
 		m.searchVecs.mu.Lock()
-		m.searchVecs.warming = fp
+		m.searchVecs.warming = map[string]bool{fp: true}
 		m.searchVecs.mu.Unlock()
 		m.warmCatalogVectors(fp, sc, []string{"alpha/find_symbol"}, []string{"find_symbol"})
 	}

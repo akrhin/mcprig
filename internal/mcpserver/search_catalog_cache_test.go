@@ -770,7 +770,9 @@ func TestSearchBM25CorpusCache(t *testing.T) {
 		}
 		updated = append(updated, &tl)
 	}
-	m.storeTools(e, updated)
+	if err := m.storeTools(context.Background(), e, updated); err != nil {
+		t.Fatalf("storeTools: %v", err)
+	}
 	beforeUpdateBuilds := searchCorpusBuilds.Load()
 	updatedOut, _ := catSearchMap(t, m, context.Background(), map[string]any{"query": "quarterly", "limit": 25})
 	if got := catNames(t, updatedOut); !reflect.DeepEqual(got, []string{"alpha/find_symbol"}) {
