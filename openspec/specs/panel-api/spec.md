@@ -274,7 +274,15 @@ bounded within `reloadBudget` without registry or secret rereads. When the cache
 inventory is incomplete for any referenced `${VAR}`, raw error/durability text
 MUST be replaced by the controlled reason `детали ошибки скрыты: секреты набора
 недоступны без OpenBao` (never returned or logged raw), and no network call may
-run under the per-set lock. An ack timeout keeps its `200`
+run under the per-set lock. The same cached/local snapshot rule MUST apply to
+every reload path — `PUT /api/sets/<id>`, skills approval, key issue/revoke via
+`reloadSetView` and the key-revoke durability warning: error, durability,
+`reloadError`, `restartNeeded` and ack-timeout responses MUST NOT call
+`Secrets.Resolve`/OpenBao or a fresh `Store.Server`; successful and
+stopped-no-error paths MUST resolve nothing. Reload error/durability logs for
+stopped and running sets MUST NOT contain raw `err`/`durabilityErr`: complete
+inventory logs `ScrubSecrets` text (host data-dir path may stay), incomplete
+inventory logs the hidden reason; responses MUST hide the path. An ack timeout keeps its `200`
 `{"reloaded":false,"error":"применение перезагрузки не подтверждено: …"}` shape. If no budget remains before the signal, no `SIGHUP` is sent
 and the honest committed outcome is returned (`200`, `reloaded:false`,
 `restartNeeded:["process"]`, error naming the committed config and the
@@ -341,6 +349,10 @@ stays quiet).
 - **THEN** no `Secrets.Resolve` or OpenBao call happens; when an error, refusal or durability text needs scrubbing, it uses the cached/local inventory from the snapshot and never a fresh registry or OpenBao read, keeping the set-lock timeout within `reloadBudget`
 - **WHEN** the cached inventory is incomplete for a referenced `${VAR}` on an error/durability path
 - **THEN** the raw text is replaced by the controlled reason `детали ошибки скрыты: секреты набора недоступны без OpenBao` in response and log; an ack timeout stays `200` `reloaded:false` with `применение перезагрузки не подтверждено: …`
+
+#### Scenario: PUT, skills and key reload paths use snapshot inventory and safe logs
+- **WHEN** `PUT /api/sets/<id>`, skill approval or key issue/revoke/durability hits error, durability, `reloadError`, `restartNeeded` or ack timeout with a cold OpenBao cache
+- **THEN** no `Secrets.Resolve`/OpenBao call or fresh `Store.Server` happens, responses use scrubbed snapshot inventory or the hidden reason, and stopped/running reload logs never contain raw `err`/`durabilityErr` (scrubbed text for complete inventory, hidden reason for incomplete)
 
 #### Scenario: Late registry reads do not outlive the reload budget
 - **WHEN** a writer takes `Store.mu` after the first snapshot (or after the fresh snapshot) and holds it past the reload deadline

@@ -1,15 +1,16 @@
 # Текущий этап
 
-**Статус (2026-12-31):** идёт P6 Round 10 (R10) — исправления по ревью R9
-(`arbiter`/`paladin`/`proctor` — все CHANGES REQUIRED) на `0d21f76`; ветка
-`fix/gpt-audit-code-findings-516ac733` (PR #165 в `dev`, база `516ac733`),
-правки R10 в текущей итерации поверх закоммиченного `0d21f76`; коммит R10
-следует за исправлениями по ревью, полный `gate.sh` (gate11) прогоняется после
-коммита, результат — в PR #165. R9 (`0d21f76`) закоммичен, полный `gate.sh`
-(gate10) — GATE OK (`p6-gate10.log`), ревью R9: `arbiter`/`paladin`/`proctor`
-CHANGES REQUIRED; R10 закрывает их пункты (см. ниже). `master` и теги не
-трогаются; подъём версии и следующий релиз — только по явному слову
-владельца.
+**Статус (2026-12-31):** идёт P6 Round 11 (R11) — исправления по ревью R10
+(`proctor` CHANGES REQUIRED; `paladin` и `arbiter` PASS с замечаниями) на
+`87c38d7`; ветка `fix/gpt-audit-code-findings-516ac733` (PR #165 в `dev`, база
+`516ac733`), правки R11 в текущей итерации поверх закоммиченного `87c38d7`;
+коммит R11 следует за исправлениями по ревью, полный `gate.sh` (gate12)
+прогоняется после коммита, результат — в PR #165. R10 (`87c38d7`) закоммичен,
+полный `gate.sh` (gate11) — GATE OK (`p6-gate11.log`), CI 16/16; ревью R10:
+`paladin` PASS (2 Low), `arbiter` PASS (2 minor), `proctor` CHANGES REQUIRED
+(Important: PUT/skills reload через OpenBao; Moderate: сырой лог остановленного
+reload); R11 закрывает его пункты (см. ниже). `master` и теги не трогаются;
+подъём версии и следующий релиз — только по явному слову владельца.
 
 ## Факты на 2026-12-31
 
@@ -137,8 +138,7 @@ CHANGES REQUIRED; R10 закрывает их пункты (см. ниже). `ma
   (gate10) — GATE OK (`GATE_RC=0`, `p6-gate10.log`); ревью R9 на `0d21f76`:
   `arbiter`, `paladin` и `proctor` дали CHANGES REQUIRED (R10 закрывает их
   пункты).
-- **R10 — текущая итерация поверх `0d21f76` (исправления по ревью R9, коммит
-  и gate11 — после них, результат в PR #165):** тип полного сырого дампа
+- **R10 в коммите `87c38d7`:** тип полного сырого дампа
   вынесен из тела JSON в служебные метаданные: оба пути (`spillFullResult` и
   `truncateRawResult`) пишут sidecar `<name>.raw` со значением
   `call_tool_result_v1` рядом с `.txt`/`.owner`, текстовые спилы `.raw` не
@@ -167,7 +167,27 @@ CHANGES REQUIRED; R10 закрывает их пункты (см. ниже). `ma
   `internal/redact/p6_r10_test.go`, обновлённые `p6_r8_s_test.go`/
   `p6_r9_s_test.go`/`p6_r8_r_test.go`; мутации red→green: lane A 12, lane S 6,
   lane R 5 (включая линейность и userinfo/`+`). Полный `gate.sh` R10 (gate11)
-  ещё не прогнан.
+  — GATE OK (`GATE_RC=0`, `p6-gate11.log`), CI 16/16; ревью R10 на `87c38d7`:
+  `paladin` PASS (2 Low), `arbiter` PASS (2 minor), `proctor` CHANGES REQUIRED
+  (PUT/skills reload через OpenBao, сырой лог остановленного reload; R11
+  закрывает).
+- **R11 — текущая итерация поверх `87c38d7` (исправления по ревью R10, коммит
+  и gate12 — после них, результат в PR #165):** `reloadSetView` и
+  `apiSetUpdate` (PUT `/api/sets/<id>`, одобрение скилла, выдача/отзыв ключа)
+  больше не вызывают `m.setSecrets`/`Secrets.Resolve`/OpenBao и свежее чтение
+  `Store.Server` на путях ошибки/durability/`reloadError`/`restartNeeded`/ack
+  timeout — только кэшированный/локальный инвентарь по уже полученному
+  снимку (`setSecretsFromServers`/`ResolveCached`, `reloadSnapshotError`), при
+  неполном инвентаре фиксированная причина `reloadHiddenDetails`; успешные и
+  остановленные пути без ошибки секреты не разрешают; durability-предупреждение
+  отзыва ключа идёт по тому же правилу снимка; логи ошибок/durability
+  остановленного и работающего reload никогда не сырые (очищенный
+  `ScrubSecrets` при полном инвентаре, скрытая причина при неполном), ответы
+  скрывают путь каталога данных. Тесты:
+  `internal/manager/p6_r11_lanea_test.go` (PUT/skills/keys с OpenBao stub,
+  `restartNeeded`/ack/durability/write error/key revoke, логи в буфер,
+  complete/incomplete); мутации red→green: lane A 6. Полный `gate.sh` R11
+  (gate12) ещё не прогнан.
 - **R4 в коммите `2b7cf10`:** подтверждены и исправлены A1–A11 (числовые секреты в
   `redact`; пропавший профиль ключа в UI; единая валидация day/month и
   сохранение raw; потолок ожидания замков 10 с + дедлайн операции, отзыв
@@ -192,7 +212,7 @@ CHANGES REQUIRED; R10 закрывает их пункты (см. ниже). `ma
   `panel-control-plane`, `cli-contract`, `mcp-proxy`,
   `manager-lifecycle`, `search-pipeline`), `CHANGELOG.md`/`CHANGELOG.ru.md`
   под `## [Unreleased]` (30 пунктов: 5 Added / 8 Changed / 16 Fixed / 1 Security,
-  EN/RU паритет; R6–R10 вошли в те же пункты и R8 добавил Security для OAuth;
+  EN/RU паритет; R6–R11 вошли в те же пункты и R8 добавил Security для OAuth;
   EN 141 / RU 149 непустых строк), `docs/CURRENT-GOAL.md`, ADR
   [0020](decisions/0020-p6-r4-rework.md) и codemap-карты; R6 синхронизирован
   в `docs/en|ru/cli.md`, `meta-tools.md`, `openspec/specs/mcp-proxy`
@@ -213,15 +233,18 @@ CHANGES REQUIRED; R10 закрывает их пункты (см. ниже). `ma
   `meta-tools.md` (raw-тип в `.raw`/заголовке вместо маркера, линейная
   URI-маска с userinfo/`+`, reload без OpenBao, атомарный OAuth publish и
   `OpenStore` под замком), `docs/en|ru/dev/maintenance.md` (layout `.raw`),
-  `openspec/specs/mcp-proxy`, `panel-api`, `downstream-oauth`;
+  `openspec/specs/mcp-proxy`, `panel-api`, `downstream-oauth`; R11
+  синхронизирован в `docs/en|ru/panel.md` и `openspec/specs/panel-api`
+  (PUT/skills/keys reload без OpenBao, логи reload никогда не сырые),
+  `meta-tools.md`/`mcp-proxy` (остатки raw-marker заменены на sidecar/kind);
   `.slim/codemap.json` хранит относительный `root: "."`.
 - **Одобренные решения владельца (2026-12-26):** из
   [0018](decisions/0018-agent-audit-2026-12-26.md) и
   [0019](decisions/0019-gpt-audit-516ac733.md); новые спорные места R4
   решены в [0020](decisions/0020-p6-r4-rework.md). Выпуск — по явному слову
   владельца.
-- **Ревью и ворота:** R10 требует полный `gate.sh` (gate11) после коммита,
-  ревью R10 и CI; R4 требует `gofmt`/`go vet`/Windows compile, targeted
+- **Ревью и ворота:** R11 требует полный `gate.sh` (gate12) после коммита,
+  ревью R11 и CI; R4 требует `gofmt`/`go vet`/Windows compile, targeted
   и полный `gate.sh`, мутации red→green по A1–A11/B1–B4, `docs-check.sh`
   (rc=0), `docs-check-test.sh` (PASS), `openspec validate --all` (20/0),
   `--strict` без новых предупреждений относительно baseline (57=57),
@@ -309,9 +332,9 @@ P1–P5 приняты мержем в `dev`; P6 идёт через откры�
 
 ## Открытые
 
-- Коммит/push R10 в `gh` после исправлений по ревью R9, обновление PR #165,
-  полный `gate.sh` (gate11), ревью R10 и CI — за оркестратором и lead;
-  результат gate11 — в PR #165.
+- Коммит/push R11 в `gh` после исправлений по ревью R10, обновление PR #165,
+  полный `gate.sh` (gate12), ревью R11 и CI — за оркестратором и lead;
+  результат gate12 — в PR #165.
 - Финальная приёмка и установка на хост по решениям владельца:
   `q-host-warm` (выключить таймер `mcprig-warm@main.timer`),
   `q-host-crg` (`CRG_READ_ONLY=1` с проверкой и откатом),

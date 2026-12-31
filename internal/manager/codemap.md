@@ -477,6 +477,23 @@ decides whether a running set is reloaded, restarted or left alone.
   (`:51-57` seam) and post-check inside the per-set lock critical section
   (DELETE waits), then installs `guardOAuthStore`; `oauthInstanceCurrent`
   (`:266-285`). Tests: `p6_r10_lanea_test.go`.
+- **R11 snapshot-only reload responses/logs and key-revoke durability (2026-12-31).**
+  `reloadSnapshotError` (`api.go:2131-2136`) resolves scrub secrets only from
+  `setSecretsFromServers` (cached/local snapshot) and returns
+  `reloadHiddenDetails` when incomplete; `apiSetUpdate` (`api.go:2072-2085`)
+  snapshots servers once before `needsRestart` and uses it for restart/reload
+  errors; `reloadSetView` (`api.go:2142-2190`, used by PUT, skills approve,
+  key issue/revoke via `deliverKeys`) snapshots servers once, scrubs
+  `DurabilityError`/`out.Error`/`RestartNeeded` from the snapshot with
+  `scrubClient` (hidden if incomplete), logs via `scrubLog` and never calls
+  `m.setSecrets`/`Secrets.Resolve`/OpenBao/fresh `Store.Server` on error paths;
+  success/stopped-no-error resolve nothing. `apiKeyRevoke` (`api.go:2888-2903`)
+  snapshots servers before `RevokeKeyWithWarning` and scrubs the durability
+  warning through `reloadSnapshotError`. Stopped `apiSetReload` (`api.go:2300-2325`)
+  logs scrubbed write/durability diagnostics only when inventory is complete
+  (hidden reason otherwise, never raw `err`/`durabilityErr`) and running log
+  (`api.go:2355`) scrubs via `config.ScrubSecrets`; responses hide paths. Tests:
+  `p6_r11_lanea_test.go`.
 
 ## Flow
 

@@ -824,8 +824,8 @@ at 16 MiB with a 30 s timeout inside the call's own deadline. After a
 successful restore the caller gets the full answer: for a structured inner
 answer, `StructuredContent` is the full decoded object, `content[0].text` is
 its same compact JSON, `isError` and `_meta` are kept, and the inner
-`_mcprig_truncated` is gone; a restored text-only answer (old or raw marker)
-stays text with `StructuredContent` nil, except that a text-fallback dump whose
+`_mcprig_truncated` is gone; a restored text-only answer (old marker or
+text-fallback dump) stays text with `StructuredContent` nil, except that a text-fallback dump whose
 metadata kind is `call_tool_result_v1` (the `.raw` sidecar or
 `X-Mcprig-Dump-Kind` header) is restored as the typed `CallToolResult` even
 when the intermediate wire had no non-text blocks (the attachment may live only
@@ -841,8 +841,9 @@ only the text marker is replaced — the inner `ref`/`?t=` token is removed and
 the annotation note added — while the attachment blocks stay for the outer
 scrub and size limit, and an accessible dump restores the attachment with the
 structure. The outer `truncateResult` then cuts
-the restored answer once with its own `maxBytes`, writes its own dump on its
-own host and names it in the marker — the final answer carries only the outer
+the restored answer once with its own `maxBytes`, writes its own dump and kind
+sidecar (`.raw` / `X-Mcprig-Dump-Kind`) on its own host and names it in the
+marker — the final answer carries only the outer
 `_mcprig_truncated`, whose `ref` and `local_path` point at the outer dump. If
 the full answer cannot be fetched or is invalid, the call still succeeds and
 the answer is not replaced by a different type: a map `StructuredContent` with

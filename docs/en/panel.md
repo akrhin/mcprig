@@ -745,7 +745,17 @@ is incomplete for any referenced `${VAR}`, raw error/durability text is replaced
 by the controlled reason `детали ошибки скрыты: секреты набора недоступны без
 OpenBao` (never returned or logged raw). An ack timeout stays `200` with
 `reloaded:false` and `применение перезагрузки не подтверждено: …` (config
-already committed), and no network call runs under the per-set lock. Applied without a restart are the set's servers
+already committed), and no network call runs under the per-set lock. The same
+rules hold for every reload path — `PUT /api/sets/<id>`, skill approval and key
+issue/revoke through `reloadSetView`, and the key-revoke durability warning:
+error, durability, `reloadError`, `restartNeeded` and ack-timeout responses
+never call `Secrets.Resolve`/OpenBao or a fresh `Store.Server`, scrub only from
+the already obtained snapshot with cached/local inventory, and return the fixed
+hidden reason when that inventory is incomplete; successful and
+stopped-no-error paths resolve nothing. Reload error/durability logs for both
+stopped and running sets are never raw — complete inventory logs scrubbed text
+(`ScrubSecrets`, the host data-dir path stays for debugging) and incomplete
+inventory logs the hidden reason, while responses strip the path. Applied without a restart are the set's servers
 and their fields: an added server connects on its first call, a removed one has
 its session closed, unchanged servers keep their sessions, changed `command`,
 `cwd`, `url`, `env` and `sandbox` recreate that server alone, while

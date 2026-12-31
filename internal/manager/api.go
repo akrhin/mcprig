@@ -2069,13 +2069,17 @@ func (m *Manager) apiSetUpdate(req *request) error {
 		// Порт набор читает только при старте; ключи, открытость и правила
 		// применяются живьём, по SIGHUP.
 		var failed map[string]string
-		if restart, why := needsRestart(old, set, m.store.Servers()); restart {
+		servers := m.store.Servers()
+		if restart, why := needsRestart(old, set, servers); restart {
 			m.log.Info("набор "+safelog.Value(id)+": правка транспорта — перезапуск", "причина", safelog.Value(why))
 			if _, err := m.RestartSet(context.Background(), set); err != nil {
-				failed = map[string]string{id: m.scrubClientError(err, m.setSecrets(set))}
+				failed = map[string]string{id: m.reloadSnapshotError(set, servers, err)}
 			}
 		} else if view, err := m.reloadSetView(req.r.Context(), set); err != nil {
-			failed = map[string]string{id: m.scrubClientError(err, m.setSecrets(set))}
+			// reloadSetView уже вернул клиентский текст (скрабленный или
+			// скрытый при неполном инвентаре): новое чтение Store и Resolve
+			// здесь не нужны.
+			failed = map[string]string{id: err.Error()}
 		} else {
 			writeJSON(req.w, http.StatusOK, view)
 			return nil
@@ -2121,28 +2125,66 @@ func needsRestart(old, new *registry.Set, servers []registry.Server) (bool, stri
 	return false, ""
 }
 
+// reloadSnapshotError — клиентский текст ошибки по уже полученному снимку
+// набора и серверов: только локальный/кэшированный инвентарь, без Store.Server
+// и OpenBao; при неполном инвентаре сырой текст скрывается.
+func (m *Manager) reloadSnapshotError(set *registry.Set, servers []registry.Server, err error) string {
+	secrets, complete := m.setSecretsFromServers(set, servers)
+	if !complete {
+		return reloadHiddenDetails
+	}
+	return m.scrubClientError(err, secrets)
+}
+
 // reloadSetView перезагружает работающий набор и отдаёт его вид. Отказ процесса
 // — поле reloadError: правка уже записана, и ответ 200 не должен её терять.
 // Ошибка самой перезагрузки (не записалось, менеджер закрыт) — код 500.
 func (m *Manager) reloadSetView(ctx context.Context, set *registry.Set) (setView, error) {
-	out, err := m.rt.Reload(ctx, set, m.store.Servers())
+	servers := m.store.Servers()
+	out, err := m.rt.Reload(ctx, set, servers)
+	var scrubSecrets []string
+	scrubComplete := true
+	scrubLoaded := false
+	loadScrub := func() ([]string, bool) {
+		if !scrubLoaded {
+			scrubSecrets, scrubComplete = m.setSecretsFromServers(set, servers)
+			scrubLoaded = true
+		}
+		return scrubSecrets, scrubComplete
+	}
+	scrubClient := func(text string) string {
+		secrets, complete := loadScrub()
+		if !complete {
+			return reloadHiddenDetails
+		}
+		return m.scrubClientError(errors.New(text), secrets)
+	}
+	scrubLog := func(text string) string {
+		secrets, complete := loadScrub()
+		if !complete {
+			return reloadHiddenDetails
+		}
+		// В журнале путь остаётся для разбора на хосте, секреты скрыты.
+		return config.ScrubSecrets(text, secrets)
+	}
 	if err != nil {
 		var he *httpError
 		if errors.As(err, &he) {
 			return setView{}, err
 		}
-		m.log.Warn("reload набора не удался", "set", safelog.Value(set.ID), "err", safelog.Value(err.Error()))
-		return setView{}, serverError(m.scrubClientError(err, m.setSecrets(set)))
+		logged := scrubLog(err.Error())
+		m.log.Warn("reload набора не удался", "set", safelog.Value(set.ID), "err", safelog.Value(logged))
+		return setView{}, serverError(scrubClient(err.Error()))
 	}
 	view := m.setView(set)
 	if out.DurabilityError != "" {
-		view.DurabilityError = m.scrubClientError(errors.New(out.DurabilityError), m.setSecrets(set))
+		view.DurabilityError = scrubClient(out.DurabilityError)
 	}
 	switch {
 	case out.Error != "":
-		view.ReloadError = m.scrubClientError(errors.New(out.Error), m.setSecrets(set))
+		view.ReloadError = scrubClient(out.Error)
 	case len(out.RestartNeeded) > 0:
-		view.ReloadError = m.scrubClientError(errors.New("нужен перезапуск: "+strings.Join(out.RestartNeeded, ", ")), m.setSecrets(set))
+		view.ReloadError = scrubClient("нужен перезапуск: " + strings.Join(out.RestartNeeded, ", "))
 	}
 	return view, nil
 }
@@ -2250,9 +2292,6 @@ func (m *Manager) apiSetReload(req *request) error {
 			}
 		}
 		l.Unlock()
-		if durabilityErr != nil {
-			m.log.Warn("конфигурация набора записана без подтверждения durability", "set", safelog.Value(id), "err", safelog.Value(durabilityErr.Error()))
-		}
 		// Набор не запущен — применять правку некуда: reload был идемпотентным
 		// «запиши, что просят». Отказом считается только то, что и старту
 		// помешает: конфиг не собрался или не записался.
@@ -2268,15 +2307,17 @@ func (m *Manager) apiSetReload(req *request) error {
 				m.log.Warn("конфигурация набора не записана", "set", safelog.Value(id), "err", safelog.Value(reloadHiddenDetails))
 				return serverError("не удалось записать конфигурацию набора " + id + ": " + reloadHiddenDetails)
 			}
-			m.log.Warn("конфигурация набора не записана", "set", safelog.Value(id), "err", safelog.Value(err.Error()))
+			m.log.Warn("конфигурация набора не записана", "set", safelog.Value(id), "err", safelog.Value(config.ScrubSecrets(err.Error(), secrets)))
 			return serverError(m.scrubClientError(fmt.Errorf("не удалось записать конфигурацию набора %s: %w", id, err), secrets))
 		}
 		resp := map[string]any{"reloaded": false, "reason": "набор не запущен"}
 		if durabilityErr != nil {
 			secrets, complete := loadScrub()
 			if !complete {
+				m.log.Warn("конфигурация набора записана без подтверждения durability", "set", safelog.Value(id), "err", safelog.Value(reloadHiddenDetails))
 				resp["durabilityError"] = reloadHiddenDetails
 			} else {
+				m.log.Warn("конфигурация набора записана без подтверждения durability", "set", safelog.Value(id), "err", safelog.Value(config.ScrubSecrets(durabilityErr.Error(), secrets)))
 				resp["durabilityError"] = m.scrubClientError(durabilityErr, secrets)
 			}
 		}
@@ -2311,7 +2352,7 @@ func (m *Manager) apiSetReload(req *request) error {
 			return serverError("не удалось применить перезагрузку набора " + id + ": " + reloadHiddenDetails)
 		}
 		clean := m.scrubClientError(err, secrets)
-		m.log.Warn("reload набора не удался", "set", safelog.Value(id), "err", safelog.Value(err.Error()))
+		m.log.Warn("reload набора не удался", "set", safelog.Value(id), "err", safelog.Value(config.ScrubSecrets(err.Error(), secrets)))
 		return serverError(clean)
 	}
 	applied := out.Applied
@@ -2844,6 +2885,7 @@ func (m *Manager) apiKeyRevoke(req *request) error {
 		return notFound("нет ключа " + keyID)
 	}
 	wasActive := key.RevokedAt == ""
+	servers := m.store.Servers()
 	remaining, durabilityErr, err := m.store.RevokeKeyWithWarning(id, keyID)
 	if err != nil {
 		return err
@@ -2857,7 +2899,7 @@ func (m *Manager) apiKeyRevoke(req *request) error {
 	}
 	var durabilityMsg string
 	if durabilityErr != nil {
-		durabilityMsg = m.scrubClientError(durabilityErr, m.setSecrets(set))
+		durabilityMsg = m.reloadSnapshotError(set, servers, durabilityErr)
 		m.log.Warn("ключ отозван, но запись реестра на диск не подтверждена (durability)",
 			"set", safelog.Value(id), "key", safelog.Value(keyID), "err", safelog.Value(durabilityMsg))
 	}
