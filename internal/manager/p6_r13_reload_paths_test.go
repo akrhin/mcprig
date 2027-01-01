@@ -1,6 +1,7 @@
 package manager
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/akrhin/mcprig/internal/atomicfile"
+	"github.com/akrhin/mcprig/internal/registry"
 )
 
 type p6R13ServerPutResp struct {
@@ -238,9 +240,10 @@ func TestP6R13ServerPutRestartUsesSnapshotInventory(t *testing.T) {
 	}
 }
 
-// R13: PUT и DELETE /api/env/<name> идут через restartSetsUsingEnv по
-// локальному/кэшированному инвентарю: без OpenBao/Resolve, без ожидания
-// стаба; полный инвентарь скрабит ответ/лог, неполный — скрывает.
+// R13: PUT и DELETE /api/env/<name> идут через restartSetsUsingEnv:
+// функциональный pre-check резолвит источник (включая OpenBao), а текст
+// ошибки/durability скрабится по локальному/кэшированному снимку: без второго
+// Resolve/OpenBao и без ожидания стаба.
 func TestP6R13EnvPutDeleteUseSnapshotInventory(t *testing.T) {
 	const varName = "P6_R13_ENV_VAR"
 	const secret = "p6r13envwriteval"
@@ -257,21 +260,36 @@ func TestP6R13EnvPutDeleteUseSnapshotInventory(t *testing.T) {
 				t.Setenv(varName, secret)
 			}
 			p6R11Start(t, e, id)
+			if mode != "write-error" {
+				failRestart(t, e)
+			}
+			calls := p6R11ResetResolve(t)
 
 			var stub *p6R10BaoStub
-			var calls func() int64
-			if mode != "write-error" {
+			var preCheckResolve int64
+			switch mode {
+			case "delete-skips":
 				stub = p6R11AttachStub(t, e, "")
-				failRestart(t, e)
-				calls = p6R11ResetResolve(t)
-			}
-			if mode == "put-incomplete" {
+				stub.unblock()
+			case "write-error":
 				prevHook := restartSetsUsingEnvPickedHook
 				restartSetsUsingEnvPickedHook = func() {
-					if _, err := e.m.sec.local.delete(varName); err != nil {
-						t.Errorf("env.json delete в шве: %v", err)
+					preCheckResolve = calls()
+				}
+				t.Cleanup(func() { restartSetsUsingEnvPickedHook = prevHook })
+			default:
+				stub = newP6R10BaoStub(t, "")
+				prevHook := restartSetsUsingEnvPickedHook
+				restartSetsUsingEnvPickedHook = func() {
+					if mode == "put-incomplete" {
+						if _, err := e.m.sec.local.delete(varName); err != nil {
+							t.Errorf("env.json delete в шве: %v", err)
+						}
+						e.m.sec.cacheDrop(varName)
 					}
-					e.m.sec.cacheDrop(varName)
+					// Стаб подключается после pre-check: ветка ошибки обязана
+					// обойтись кэшированным/локальным снимком.
+					p6R10AttachBao(e.m.sec, stub.url)
 				}
 				t.Cleanup(func() { restartSetsUsingEnvPickedHook = prevHook })
 			}
@@ -363,17 +381,161 @@ func TestP6R13EnvPutDeleteUseSnapshotInventory(t *testing.T) {
 				}
 			}
 
-			if stub != nil && calls != nil {
-				if got := stub.requests.Load(); got != 0 {
-					t.Fatalf("%s: сходил в OpenBao %d раз, ждали 0", mode, got)
+			if mode == "write-error" {
+				if preCheckResolve != 1 {
+					t.Fatalf("write-error: pre-check Resolve = %d, ждали 1", preCheckResolve)
 				}
-				if got := calls(); got != 0 {
-					t.Fatalf("%s: вызвал Resolve %d раз, ждали 0", mode, got)
+				// Отказ записи servers.json происходит в startLocked после его
+				// собственной проверки жизнеспособности: ещё один Resolve по
+				// кэшу, не OpenBao; ветка ошибки третьего не добавляет.
+				if got := calls(); got != 2 {
+					t.Fatalf("write-error: Resolve вызван %d раз, ждали pre-check + viability при старте = 2", got)
 				}
+			} else if got := calls(); got != 1 {
+				t.Fatalf("%s: Resolve вызван %d раз, ждали один functional pre-check", mode, got)
+			}
+			if stub != nil {
+				wantBao := int64(0)
+				if mode == "delete-skips" {
+					wantBao = 1
+				}
+				if got := stub.requests.Load(); got != wantBao {
+					t.Fatalf("%s: OpenBao запросов %d, ждали %d", mode, got, wantBao)
+				}
+			} else if mode != "write-error" {
+				t.Fatalf("%s: стаб не создан", mode)
 			}
 			p6R11ConfigHasRaw(t, e, id, varName, secret)
 		})
 	}
+}
+
+// p6R13StopSet гасит запущенный набор и дожидается закрытия done его процесса.
+func p6R13StopSet(t *testing.T, e *env, id string, set *registry.Set) {
+	t.Helper()
+	t.Cleanup(func() {
+		p := e.m.rt.proc(id)
+		e.m.rt.Stop(set)
+		if p != nil {
+			select {
+			case <-p.done:
+			case <-time.After(5 * time.Second):
+				t.Errorf("набор %s не завершился после Stop", id)
+			}
+		}
+	})
+}
+
+// R13: functional pre-check restartSetsUsingEnv резолвит источник, включая
+// OpenBao, и перезапускает набор, даже если ${VAR} есть только в OpenBao;
+// замена pre-check на cached-логику ложно пропускает набор в skipped.
+func TestP6R13EnvPrecheckResolvesOpenBao(t *testing.T) {
+	const oldVal = "p6r13oldenvval"
+	const newVal = "p6r13newenvval"
+	const baoVal = "p6r13baoenval"
+	t.Run("put restarts with openbao-only server ref", func(t *testing.T) {
+		const putVar = "P6_R13_PUT_VAR"
+		const baoVar = "P6_R13_BAO_ONLY"
+		e := newEnv(t, AuthOptions{Off: true})
+		stub := newP6R10BaoStub(t, baoVal)
+		stub.unblock()
+		p6R10AttachBao(e.m.sec, stub.url)
+		e.addServerWithEnv(t, "db", map[string]string{"PV": "${" + putVar + "}", "BV": "${" + baoVar + "}"})
+		id := e.addSet(t, "s", "db")
+		if err := e.m.sec.local.set(putVar, oldVal); err != nil {
+			t.Fatalf("env.json %s: %v", putVar, err)
+		}
+		set := e.m.store.Set(id)
+		started, err := e.m.startSet(context.Background(), set)
+		if err != nil {
+			t.Fatalf("старт: %v", err)
+		}
+		p6R13StopSet(t, e, id, set)
+		getApplied(t, started.Port)
+		before := e.m.rt.proc(id)
+		if before == nil {
+			t.Fatal("процесс набора не запущен")
+		}
+		calls := p6R9CountSecrets(t)
+		calls.Store(0)
+		stub.requests.Store(0)
+		e.m.sec.cacheDrop(baoVar)
+
+		w := p6R11DoBounded(t, 5*time.Second, "PUT env OpenBao-only ref", stub, func() *httptest.ResponseRecorder {
+			return e.do(t, http.MethodPut, "/api/env/"+putVar, map[string]any{"value": newVal, "store": "local"})
+		})
+		status(t, w, http.StatusOK)
+		got := decode[p6R13EnvResp](t, w)
+		body := w.Body.String()
+		if len(got.Restarted) != 1 || got.Restarted[0] != id || len(got.Skipped) != 0 || len(got.ReloadErrors) != 0 {
+			t.Fatalf("PUT: restarted=%v skipped=%+v reloadErrors=%v body=%s", got.Restarted, got.Skipped, got.ReloadErrors, body)
+		}
+		if strings.Contains(body, "нет переменной") {
+			t.Fatalf("PUT ложно счёл OpenBao-only переменную отсутствующей: %s", body)
+		}
+		after := e.m.rt.proc(id)
+		if after == nil || after == before || !e.m.rt.status(set).Running {
+			t.Fatalf("PUT не заменил процесс набора: before=%p after=%p", before, after)
+		}
+		getApplied(t, started.Port)
+		if got := calls.Load(); got < 1 {
+			t.Fatalf("PUT pre-check не вызвал Resolve: %d", got)
+		}
+		if got := stub.requests.Load(); got != 2 {
+			t.Fatalf("PUT: OpenBao запросов %d, ждали 2 (pre-check BAO_ONLY+%s)", got, putVar)
+		}
+	})
+
+	t.Run("delete local restarts when openbao copy remains", func(t *testing.T) {
+		const delVar = "P6_R13_DEL_VAR"
+		e := newEnv(t, AuthOptions{Off: true})
+		stub := newP6R10BaoStub(t, baoVal)
+		stub.unblock()
+		p6R10AttachBao(e.m.sec, stub.url)
+		e.addServerWithEnv(t, "db", map[string]string{"DV": "${" + delVar + "}"})
+		id := e.addSet(t, "s", "db")
+		if err := e.m.sec.local.set(delVar, oldVal); err != nil {
+			t.Fatalf("env.json %s: %v", delVar, err)
+		}
+		set := e.m.store.Set(id)
+		started, err := e.m.startSet(context.Background(), set)
+		if err != nil {
+			t.Fatalf("старт: %v", err)
+		}
+		p6R13StopSet(t, e, id, set)
+		getApplied(t, started.Port)
+		before := e.m.rt.proc(id)
+		if before == nil {
+			t.Fatal("процесс набора не запущен")
+		}
+		calls := p6R9CountSecrets(t)
+		calls.Store(0)
+		stub.requests.Store(0)
+
+		w := p6R11DoBounded(t, 5*time.Second, "DELETE env OpenBao copy", stub, func() *httptest.ResponseRecorder {
+			return e.do(t, http.MethodDelete, "/api/env/"+delVar+"?store=local", nil)
+		})
+		status(t, w, http.StatusOK)
+		got := decode[p6R13EnvResp](t, w)
+		body := w.Body.String()
+		if len(got.Restarted) != 1 || got.Restarted[0] != id || len(got.Skipped) != 0 || len(got.ReloadErrors) != 0 {
+			t.Fatalf("DELETE: restarted=%v skipped=%+v reloadErrors=%v body=%s", got.Restarted, got.Skipped, got.ReloadErrors, body)
+		}
+		if strings.Contains(body, "нет переменной") {
+			t.Fatalf("DELETE ложно счёл OpenBao-копию отсутствующей: %s", body)
+		}
+		after := e.m.rt.proc(id)
+		if after == nil || after == before || !e.m.rt.status(set).Running {
+			t.Fatalf("DELETE не заменил процесс набора: before=%p after=%p", before, after)
+		}
+		getApplied(t, started.Port)
+		if got := calls.Load(); got < 1 {
+			t.Fatalf("DELETE pre-check не вызвал Resolve: %d", got)
+		}
+		if got := stub.requests.Load(); got != 1 {
+			t.Fatalf("DELETE: OpenBao запросов %d, ждали 1 (pre-check)", got)
+		}
+	})
 }
 
 // R13: журнал reloadSetsUsing на ошибке записи не пишет сырой err: полный

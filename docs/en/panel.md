@@ -733,28 +733,37 @@ returns that answer as it is; that `reloadBudget` starts at handler entry and
 covers the bounded registry snapshots of the set and its servers, the set-lock
 wait, config write and ack — a registry read that reaches the deadline ends the
 request with a bounded `500` without another registry lookup, and a stopped set
-writes its file from the snapshot servers. Set secrets are resolved lazily only
-when an error, refusal or durability text actually needs scrubbing, using the
-already obtained set/server snapshot and only a cached/local inventory (active
-cache, `env.json`, process env) — never `Secrets.Resolve`/OpenBao and never a
-fresh `Store` read; a successful or stopped reload and pure deadline branches
-(snapshot timeout, set-lock timeout, runtime reread timeout and ack timeout
-without diagnostic text) perform no secret resolution or OpenBao call, and the
-set-lock timeout stays bounded within `reloadBudget`. When that cached inventory
-is incomplete for any referenced `${VAR}`, raw error/durability text is replaced
-by the controlled reason `детали ошибки скрыты: секреты набора недоступны без
-OpenBao` (never returned or logged raw). An ack timeout stays `200` with
-`reloaded:false` and `применение перезагрузки не подтверждено: …` (config
-already committed), and no network call runs under the per-set lock. The same
-rules hold for every reload path — `PUT /api/sets/<id>`, `PUT /api/servers/<name>`
+writes its file from the snapshot servers. For response and log scrubbing on
+the error, durability, `reloadError`, `restartNeeded` and ack-timeout branches,
+panel reload paths never call `Secrets.Resolve`/OpenBao and never read a fresh
+`Store`: they use only the already obtained set/server snapshot and a
+cached/local inventory (active cache, `env.json`, process env). A successful or
+stopped reload and the pure deadline branches of the reload path (snapshot
+timeout, set-lock timeout, runtime reread timeout and ack timeout without
+diagnostic text) perform no secret resolution or OpenBao call, and the set-lock
+timeout stays bounded within `reloadBudget`. A successful restart still resolves
+`${VAR}` to start the process, and `PUT /api/env/<name>` and
+`DELETE /api/env/<name>` check variable source presence (including OpenBao,
+through the full `unresolvedEnvRefs`) before restarting, so a set with an
+OpenBao-only value restarts instead of being skipped as «нет переменной». When
+that cached inventory is incomplete for any referenced `${VAR}`, raw
+error/durability text is replaced by the controlled reason `детали ошибки скрыты:
+секреты набора недоступны без OpenBao` (never returned or logged raw). An ack
+timeout stays `200` with `reloaded:false` and `применение перезагрузки не
+подтверждено: …` (config already committed), and no network call runs under the
+per-set lock. The same rules hold for every reload path — `PUT /api/sets/<id>`,
+`PUT /api/servers/<name>`
 (reload and environment restart), `PUT /api/env/<name>` and `DELETE /api/env/<name>`
 (restart), skill approval and key issue/revoke through `reloadSetView`, and the
 key-revoke durability warning:
 error, durability, `reloadError`, `restartNeeded` and ack-timeout responses
 never call `Secrets.Resolve`/OpenBao or a fresh `Store.Server`, scrub only from
 the already obtained snapshot with cached/local inventory, and return the fixed
-hidden reason when that inventory is incomplete; successful and
-stopped-no-error paths resolve nothing. Reload error/durability logs for both
+hidden reason when that inventory is incomplete; successful and stopped-no-error
+reload paths resolve no secrets for scrubbing, while a successful restart
+resolves `${VAR}` for process start and env `PUT`/`DELETE` check source presence
+through the full `unresolvedEnvRefs` (including OpenBao) as above. Reload
+error/durability logs for both
 stopped and running sets are never raw — complete inventory logs scrubbed text
 (`ScrubSecrets`, the host data-dir path stays for debugging) and incomplete
 inventory logs the hidden reason, while responses strip the path. Applied without a restart are the set's servers

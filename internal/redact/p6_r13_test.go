@@ -42,6 +42,11 @@ func TestP6R13MalformedPercentURIMask(t *testing.T) {
 			"https://red%40blue1.example.test:8443/p",
 			"https://***.example.test:8443/p",
 		},
+		{
+			"percent-encoded secret in scheme prefix",
+			"red%40blue1://example.test/",
+			"***://example.test/",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -66,6 +71,7 @@ func TestP6R13MalformedPercentURIMask(t *testing.T) {
 		"https://example.test/p?x=%&y=red%40blue2%zz",
 		"https://%zz.example.test/p",
 		"https://user:red%40blue2%zz@app.test/p?q=%",
+		"https://example.test/path?q=1",
 	}
 	for _, raw := range untouched {
 		got, changed := maskURI(raw, []string{secret})

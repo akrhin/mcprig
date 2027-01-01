@@ -508,7 +508,8 @@ func maskURIComponents(s string, k masker) string {
 
 func maskURIPath(base string, k masker) string {
 	if i := strings.Index(base, "://"); i >= 0 {
-		scheme := base[:i+3]
+		scheme := base[:i]
+		schemeOut := maskDecodedURIComponent(scheme, k, false)
 		rest := base[i+3:]
 		auth, path := rest, ""
 		if slash := strings.IndexByte(rest, '/'); slash >= 0 {
@@ -516,10 +517,10 @@ func maskURIPath(base string, k masker) string {
 		}
 		authOut := maskURIAuthority(auth, k)
 		pathOut := maskURIPathSegments(path, k)
-		if authOut == auth && pathOut == path {
+		if schemeOut == scheme && authOut == auth && pathOut == path {
 			return base
 		}
-		return scheme + authOut + pathOut
+		return schemeOut + "://" + authOut + pathOut
 	}
 	pathOut := maskURIPathSegments(base, k)
 	if pathOut == base {

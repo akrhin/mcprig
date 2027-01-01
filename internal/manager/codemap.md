@@ -410,7 +410,8 @@ decides whether a running set is reloaded, restarted or left alone.
   `Runtime.Reload` after `killPid`/`reloadPhaseAfterSignal` from
   `finishDeadline` (`runtime.go:1148-1153`; deadline semantics unchanged), so
   `p6_h5_reload_test.go` is deterministic (10 s budget before the signal,
-  150 ms ack wait after it).
+  150 ms ack wait after it) and asserts the finish hook ran and the reload
+  stayed well under the pre-signal budget.
 - **R7 durability warning, bounded lookup and cleanup hook (2026-12-31).**
   `apiKeyRevoke` (`api.go:2764`) uses `Store.RevokeKeyWithWarning`
   (`api.go:2805`): a post-commit durability failure becomes scrubbed
@@ -502,14 +503,16 @@ decides whether a running set is reloaded, restarted or left alone.
   `reloadSnapshotLog` (`api.go:2139-2148`) logs from the same snapshot
   (`ScrubSecrets` when complete, `reloadHiddenDetails` otherwise, dataDir kept
   for the host log); `reloadSetsUsing`/`restartSetsUsing`/`restartSetsUsingEnv`
-  (`api.go:3043-3166`) take one `m.store.Servers()` snapshot and scrub with
+  (`api.go:3027-3150`) take one `m.store.Servers()` snapshot and scrub with
   `reloadSnapshotLog`/`reloadSnapshotError` (one `setSecretsFromServers`
   inventory: complete → `ScrubSecrets`/`scrubClientError`, incomplete →
   `reloadHiddenDetails`; no `m.setSecrets`/Resolve/OpenBao or fresh
-  `Store.Server`); `restartSetsUsingEnv`'s skip pre-check uses
-  `unresolvedEnvRefsCached` (`api.go:3015-3032`: cache/`env.json`/process env;
-  a ref resolved only by OpenBao counts as missing «нет переменной»), with test
-  seam `restartSetsUsingEnvPickedHook` (`api.go:3034-3036`). Tests:
+  `Store.Server`); `restartSetsUsingEnv`'s skip pre-check uses the full
+  `unresolvedEnvRefs` (`runtime.go:1713-1723`: `Secrets.Resolve` including
+  OpenBao source presence) before restarting, so an OpenBao-only reference is
+  not skipped as missing, while error/durability logs and responses after
+  selection scrub from the cached/local snapshot without Resolve/OpenBao; test
+  seam `restartSetsUsingEnvPickedHook` (`api.go:3015-3017`). Tests:
   `p6_r13_reload_paths_test.go`.
 
 ## Flow

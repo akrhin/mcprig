@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -185,7 +186,9 @@ func TestP6ReloadCancelBeforeWriteAndAfterCommit(t *testing.T) {
 		shortenReloadBudget(t, 10*time.Second)
 		oldFinishHook := reloadFinishDeadlineHook
 		t.Cleanup(func() { reloadFinishDeadlineHook = oldFinishHook })
+		var hookCalls atomic.Int32
 		reloadFinishDeadlineHook = func(string, time.Time) time.Time {
+			hookCalls.Add(1)
 			return time.Now().Add(150 * time.Millisecond)
 		}
 		rt, set := newRuntime(t, "signal", 19983)
@@ -215,9 +218,17 @@ func TestP6ReloadCancelBeforeWriteAndAfterCommit(t *testing.T) {
 				cancel()
 			}
 		}
+		started := time.Now()
 		out, err := rt.Reload(ctx, set, nil)
+		elapsed := time.Since(started)
 		if err != nil {
 			t.Fatalf("отмена после SIGHUP не должна возвращать голую ошибку: %v", err)
+		}
+		if elapsed >= 5*time.Second {
+			t.Fatalf("Reload ждал %s при бюджете 10s и hook=150ms; hook вызван %d раз", elapsed, hookCalls.Load())
+		}
+		if got := hookCalls.Load(); got < 1 {
+			t.Fatalf("reloadFinishDeadlineHook не вызван (%d)", got)
 		}
 		if !strings.Contains(out.Error, "не подтвердил перезагрузку") {
 			t.Fatalf("out.Error = %q, ждали bounded timeout исхода", out.Error)

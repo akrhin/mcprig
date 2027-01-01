@@ -263,14 +263,21 @@ not a fresh window. If any registry read (including the runtime reread) passes
 the operation deadline, the handler MUST fail within the budget as a scrubbed
 `500` without rereading the registry or waiting on `Store.mu` again for the
 error response. The stopped branch MUST build `servers.json` from the snapshot's
-servers. Set secrets MUST be resolved lazily only to scrub actual error,
-refusal or durability text, from the already obtained set/server snapshot and
-only a cached/local inventory (active cache, `env.json`, process env), never
-through `Secrets.Resolve`/OpenBao or a fresh `Store` read; a successful or
-stopped reload and pure deadline branches (snapshot timeout, set-lock timeout,
-runtime reread timeout and ack timeout without diagnostic text) MUST perform no
-secret resolution and no OpenBao call, and the set-lock timeout branch MUST stay
-bounded within `reloadBudget` without registry or secret rereads. When the cached
+servers. Secret scrubbing of error, refusal or durability text MUST use only
+the already obtained set/server snapshot and a cached/local inventory (active
+cache, `env.json`, process env), never `Secrets.Resolve`/OpenBao or a fresh
+`Store` read. For response and log scrubbing on the error, durability,
+`reloadError`, `restartNeeded` and ack-timeout branches no
+`Secrets.Resolve`/OpenBao call is made and no fresh `Store` is read. On the
+reload path a successful or stopped reload and the pure deadline branches
+(snapshot timeout, set-lock timeout, runtime reread timeout and ack timeout
+without diagnostic text) MUST perform no secret resolution and no OpenBao call,
+and the set-lock timeout branch MUST stay bounded within `reloadBudget` without
+registry or secret rereads. A successful restart still resolves `${VAR}` to
+start the process, and `PUT /api/env/<name>` and `DELETE /api/env/<name>` check
+variable source presence (including OpenBao, through the full
+`unresolvedEnvRefs`) before restarting, so a set with an OpenBao-only value
+restarts instead of being skipped as «нет переменной». When the cached
 inventory is incomplete for any referenced `${VAR}`, raw error/durability text
 MUST be replaced by the controlled reason `детали ошибки скрыты: секреты набора
 недоступны без OpenBao` (never returned or logged raw), and no network call may
@@ -281,7 +288,10 @@ environment restart), `PUT /api/env/<name>` and `DELETE /api/env/<name>`
 key-revoke durability warning: error, durability,
 `reloadError`, `restartNeeded` and ack-timeout responses MUST NOT call
 `Secrets.Resolve`/OpenBao or a fresh `Store.Server`; successful and
-stopped-no-error paths MUST resolve nothing. Reload error/durability logs for
+stopped-no-error reload paths MUST perform no scrubbing resolution, while a
+successful restart resolves `${VAR}` for process start and env `PUT`/`DELETE`
+checks source presence through the full `unresolvedEnvRefs` (including OpenBao)
+as above. Reload error/durability logs for
 stopped and running sets MUST NOT contain raw `err`/`durabilityErr`: complete
 inventory logs `ScrubSecrets` text (host data-dir path may stay), incomplete
 inventory logs the hidden reason; responses MUST hide the path. An ack timeout keeps its `200`

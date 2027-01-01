@@ -3012,25 +3012,6 @@ type skippedRestart struct {
 	Missing []string `json:"missing,omitempty"`
 }
 
-// unresolvedEnvRefsCached — как unresolvedEnvRefs, но только по локальному и
-// кэшированному инвентарю: перезапуск после правки env не ждёт OpenBao.
-// Неизвестная локально ссылка (значение только в OpenBao) считается
-// недостающей — набор остаётся на старом окружении до полного рестарта.
-func unresolvedEnvRefsCached(servers []registry.Server, sec *Secrets) []string {
-	if sec == nil {
-		return nil
-	}
-	names := envRefs(servers)
-	got, _ := sec.ResolveCached(names)
-	missing := []string{}
-	for i, v := range got {
-		if v.source == "" && !reservedSecret(names[i]) {
-			missing = append(missing, names[i])
-		}
-	}
-	return missing
-}
-
 // restartSetsUsingEnvPickedHook — шов теста: вызывается после отбора наборов и
 // до вызова RestartSet, чтобы тест мог изменить инвентарь в этом окне.
 var restartSetsUsingEnvPickedHook func()
@@ -3038,8 +3019,11 @@ var restartSetsUsingEnvPickedHook func()
 // restartSetsUsingEnv перезапускает работающие наборы, чьи серверы ссылаются на
 // переменную. Набор, которому после правки не хватит переменных, не трогаем:
 // он продолжает работать со старым окружением, а ответ называет причину.
-// Перезапуск ждётся в ответе: иначе 200 «restarted» обещает то, чего ещё нет, а
-// провал уносит отозванный ключ в набор, который остался жив на старом.
+// Проверка жизнеспособности (unresolvedEnvRefs) резолвит источник, включая
+// OpenBao; ошибки после выбора набора скрабятся по кэшированному/локальному
+// снимку без Resolve/OpenBao. Перезапуск ждётся в ответе: иначе 200 «restarted»
+// обещает то, чего ещё нет, а провал уносит отозванный ключ в набор, который
+// остался жив на старом.
 func (m *Manager) restartSetsUsingEnv(name string) ([]string, map[string]string, []skippedRestart) {
 	restarted := []string{}
 	failed := map[string]string{}
@@ -3053,7 +3037,7 @@ func (m *Manager) restartSetsUsingEnv(name string) ([]string, map[string]string,
 		if !slices.Contains(envRefs(srv), name) || !m.rt.status(set).Running {
 			continue
 		}
-		if missing := unresolvedEnvRefsCached(srv, m.sec); len(missing) > 0 {
+		if missing := unresolvedEnvRefs(srv, m.sec); len(missing) > 0 {
 			skipped = append(skipped, skippedRestart{
 				Set:     set.ID,
 				Reason:  "нет переменной " + strings.Join(missing, ", "),

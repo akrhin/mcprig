@@ -85,8 +85,9 @@ generation so delete/recreate of one id cannot race); on Windows SIGHUP is unava
   warnings, OAuth login bound to `Set.Instance` with atomic pending publish and
   `OpenStore` critical section, and dual-identity `doctor` TLS checks. P7 adds
   snapshot/scrub reload/restart paths `PUT /api/servers/<name>`,
-  `PUT`/`DELETE /api/env/<name>`, malformed `%` URI handling and a stable
-  h5 reload test.
+  `PUT`/`DELETE /api/env/<name>` (source pre-check includes OpenBao through the
+  full `unresolvedEnvRefs`), malformed `%` URI handling (including the scheme
+  prefix) and a stable h5 reload test.
 
 ## Flow
 

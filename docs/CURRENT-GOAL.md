@@ -2,15 +2,18 @@
 
 **Статус (2027-01-01):** P6 (PR #165) влит в `dev` merge-коммитом `7cd5495`
 (R10 `87c38d7`, R11 `e1093e5`, R12 `2ded7df`, R12b `27a3a97`, R12c `7e5d534`);
-ревью R11/R12 PASS, полный `gate.sh` (gate15) — GATE OK, CI 16/16. Идёт P7 —
-остаточные неблокирующие находки после P6: ветка
-`fix/p6-residual-hardening` от `gh/dev 7cd5495`, PR #166 в `dev`; закрывает
-(1) snapshot/scrub вместо `m.setSecrets`/Resolve/OpenBao и сырых логов в
+ревью R11/R12 PASS, полный `gate.sh` (gate15) — GATE OK, CI 16/16. P7
+(`fix/p6-residual-hardening` от `gh/dev 7cd5495`, PR #166 открыт в `dev`)
+закрывает остаточные неблокирующие находки после P6: (1) snapshot/scrub вместо
+`m.setSecrets`/Resolve/OpenBao и сырых логов в
 `reloadSetsUsing`/`restartSetsUsing`/`restartSetsUsingEnv`, (2) malformed `%`
-URI Low в `internal/redact/redact.go`, (3) флейк
-`TestP6ReloadCancelBeforeWriteAndAfterCommit`; полный `gate.sh` прогоняется
-после коммита. `master` и теги не трогаются; подъём версии и следующий
-релиз — только по явному слову владельца.
+URI Low в `internal/redact/redact.go` (включая scheme-префикс), (3) флейк
+`TestP6ReloadCancelBeforeWriteAndAfterCommit`. В PR #166 уже последние
+P7-коммиты и CI-фиксы; R2-правки по трём ревью — OpenBao pre-check env, h5
+elapsed/hook-ассерт, malformed `%` scheme, формулировки panel-api/panel.md,
+CHANGELOG — внесены в PR #166 (ветка `fix/p6-residual-hardening`); CI и полный
+`gate.sh` запускаются пушем/после пуша. `master` и теги не трогаются; подъём
+версии и следующий релиз — только по явному слову владельца.
 
 ## Факты на 2027-01-01
 
@@ -244,8 +247,9 @@ URI Low в `internal/redact/redact.go`, (3) флейк
   решены в [0020](decisions/0020-p6-r4-rework.md). Выпуск — по явному слову
   владельца.
 - **Ревью и ворота:** P6 прошёл ревью R11/R12 (PASS), полный `gate.sh`
-  (gate15) — GATE OK, CI 16/16; P7 требует полный `gate.sh` после коммита,
-  ревью и CI; R4 требует `gofmt`/`go vet`/Windows compile, targeted
+  (gate15) — GATE OK, CI 16/16; P7 (PR #166) — R2-правки внесены в PR #166,
+  CI и полный `gate.sh` запускаются пушем/после пуша; R4 требует
+  `gofmt`/`go vet`/Windows compile, targeted
   и полный `gate.sh`, мутации red→green по A1–A11/B1–B4, `docs-check.sh`
   (rc=0), `docs-check-test.sh` (PASS), `openspec validate --all` (20/0),
   `--strict` без новых предупреждений относительно baseline (57=57),
@@ -333,12 +337,11 @@ P1–P5 приняты мержем в `dev`; P6 идёт через откры�
 
 ## Открытые
 
-- P7 (`fix/p6-residual-hardening` от `gh/dev 7cd5495`, PR #166 в `dev`):
-  закрывает (1) snapshot/scrub вместо `m.setSecrets`/Resolve/OpenBao и сырых
-  логов в `reloadSetsUsing`/`restartSetsUsing`/`restartSetsUsingEnv`,
-  (2) malformed `%` URI Low в `internal/redact/redact.go`, (3) флейк
-  `TestP6ReloadCancelBeforeWriteAndAfterCommit`; коммит/push, полный
-  `gate.sh`, ревью и CI — за оркестратором и lead.
+- P7 (`fix/p6-residual-hardening` от `gh/dev 7cd5495`, PR #166 открыт в
+  `dev`): R2-правки по трём ревью (OpenBao pre-check env, h5
+  elapsed/hook-ассерт, malformed `%` scheme, формулировки panel-api/panel.md,
+  CHANGELOG) внесены в PR #166; CI и полный `gate.sh` запускаются
+  пушем/после пуша, ревью и мерж — за оркестратором и lead.
 - Финальная приёмка и установка на хост по решениям владельца:
   `q-host-warm` (выключить таймер `mcprig-warm@main.timer`),
   `q-host-crg` (`CRG_READ_ONLY=1` с проверкой и откатом),
