@@ -70,8 +70,9 @@ generation so delete/recreate of one id cannot race); on Windows SIGHUP is unava
   non-text blocks, TLS ServerName checks, and relative codemap roots
   (`scripts/codemap.mjs` stores `root: "."`, pinned by
   `scripts/tests/codemap-test.mjs`). P6 R5/R6 (`3e06974`, `d7ce147`), R7
-  (`16f0463`), R8 (`28e638c`, `39e74fc`), R9 (`0d21f76`), R10 (`87c38d7`) and
-  R11 (iteration on top of `87c38d7`) keep the same contract set: revoke/START serialization, one
+  (`16f0463`), R8 (`28e638c`, `39e74fc`), R9 (`0d21f76`), R10 (`87c38d7`),
+  R11 (`e1093e5`) and P7 (branch `fix/p6-residual-hardening`) keep the same
+  contract set: revoke/START serialization, one
   total `reloadBudget` covering bounded set+servers snapshots (including runtime
   reread, no registry reread on timeout, cached/local-only secret scrubbing
   with no OpenBao on success/deadlines), validate-before-cleanup CREATE cleaned
@@ -82,7 +83,11 @@ generation so delete/recreate of one id cannot race); on Windows SIGHUP is unava
   sidecar/`X-Mcprig-Dump-Kind` (never user JSON) and scrubbed envelope blocks,
   nested mixed restore preserving attachments from the dump, revoke durability
   warnings, OAuth login bound to `Set.Instance` with atomic pending publish and
-  `OpenStore` critical section, and dual-identity `doctor` TLS checks.
+  `OpenStore` critical section, and dual-identity `doctor` TLS checks. P7 adds
+  snapshot/scrub reload/restart paths `PUT /api/servers/<name>`,
+  `PUT`/`DELETE /api/env/<name>` (source pre-check includes OpenBao through the
+  full `unresolvedEnvRefs`), malformed `%` URI handling (including the scheme
+  prefix) and a stable h5 reload test.
 
 ## Flow
 
