@@ -1,24 +1,10 @@
 # Текущий этап
 
-**Статус (2027-01-01):** P6 (PR #165) влит в `dev` merge-коммитом `7cd5495`
-(R10 `87c38d7`, R11 `e1093e5`, R12 `2ded7df`, R12b `27a3a97`, R12c `7e5d534`);
-ревью R11/R12 PASS, полный `gate.sh` (gate15) — GATE OK, CI 16/16. P7
-(`fix/p6-residual-hardening` от `gh/dev 7cd5495`, PR #166 открыт в `dev`)
-закрывает остаточные неблокирующие находки после P6: (1) snapshot/scrub вместо
-`m.setSecrets`/Resolve/OpenBao и сырых логов в
-`reloadSetsUsing`/`restartSetsUsing`/`restartSetsUsingEnv`, (2) malformed `%`
-URI Low в `internal/redact/redact.go` (включая scheme-префикс), (3) флейк
-`TestP6ReloadCancelBeforeWriteAndAfterCommit`. В PR #166 уже последние
-P7-коммиты и CI-фиксы; R2-правки по трём ревью — OpenBao pre-check env, h5
-elapsed/hook-ассерт, malformed `%` scheme, формулировки panel-api/panel.md,
-CHANGELOG — внесены в PR #166 (ветка `fix/p6-residual-hardening`); CI и полный
-`gate.sh` запускаются пушем/после пуша. `master` и теги не трогаются; подъём
-версии и следующий релиз — только по явному слову владельца.
+**Статус (2027-01-01):** этап аудитов закрыт: P6 (PR #165, `7cd5495`) и P7 (PR #166, `d0d62b4`) влиты в `dev`, `dev` синхронизирован в `master` (PR #167, `a4732ac`). Подготовлен релиз **0.11.0**: ветка `release/0.11.0`, коммит `release: 0.11.0`, локальный аннотированный тег `v0.11.0`, PR #168 в `master`; публикация — по слову владельца.
 
 ## Факты на 2027-01-01
 
-- **Релиз:** последний тег и релиз — `v0.10.0` (`7fb7b0b`); линия
-  разработки — `0.10.x` в `dev`.
+- **Релиз:** готовится `v0.11.0` (PR #168); последний опубликованный — `v0.10.0` (`7fb7b0b`).
 - **PR #165 / P6:** ветка `fix/gpt-audit-code-findings-516ac733` от
   `516ac733`; `172b569` — P6 после CI/мобильного топбара. Открытый PR #165
   в `dev` получил CHANGES REQUIRED от трёх независимых ревью
