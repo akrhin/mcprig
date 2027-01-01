@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -726,10 +727,10 @@ func TestSkillsListSkipped(t *testing.T) {
 
 // TestSkillsFrontmatterSecretRefused: a secret in frontmatter cannot be masked —
 // the client compares the served frontmatter with SKILL.md key-for-key — so the
-// skill is refused whether the value is a configured header (Accept, NODE_ENV) or
-// an explicit token. A skill with clean frontmatter keeps the resource rules:
-// benign text is masked, a clean blob keeps its bytes, an explicit secret in a
-// resource refuses the read.
+// skill is refused on an explicit token (including a metadata key), while benign
+// header/env values (Accept, NODE_ENV) stay visible. A skill with clean
+// frontmatter keeps the resource rules: benign text is not masked, a clean blob
+// keeps its bytes, an explicit secret in a resource refuses the read.
 func TestSkillsFrontmatterSecretRefused(t *testing.T) {
 	const accept = "application/json"
 	const env = "production"
@@ -821,16 +822,21 @@ func TestSkillsFrontmatterSecretRefused(t *testing.T) {
 	if !hasSkill(t, cs, "skill://mcprig/west/clean/SKILL.md") {
 		t.Fatalf("clean frontmatter lost: %+v", res.Skills)
 	}
-	// A configured value under a harmless name is maskable in a text resource:
-	// the verified bytes are not frontmatter.
+	// Accept: application/json под безобидным именем — benign-заголовок, в
+	// текстовом ресурсе он теперь не маскируется (frontmatter и так дословный).
+	// Секретные значения (token/pat) в теле ресурса оставаться не должны.
 	rr, err := cs.ReadResource(context.Background(), &mcp.ReadResourceParams{
 		URI: "skill://mcprig/west/clean/notes.txt",
 	})
 	if err != nil {
 		t.Fatalf("read: %v", err)
 	}
-	if body := rr.Contents[0].Text; strings.Contains(body, accept) || !strings.Contains(body, "***") {
-		t.Fatalf("text not masked: %q", body)
+	body := rr.Contents[0].Text
+	if body != "Accept: "+accept {
+		t.Fatalf("benign header value must stay verbatim, got %q", body)
+	}
+	if strings.Contains(body, "***") {
+		t.Fatalf("benign header value was masked: %q", body)
 	}
 
 	brr, err := cs.ReadResource(context.Background(), &mcp.ReadResourceParams{
@@ -868,6 +874,98 @@ func TestSkillsFrontmatterSecretRefused(t *testing.T) {
 	for _, leaked := range []string{accept, env, token, pat} {
 		if strings.Contains(logs.String(), leaked) {
 			t.Fatalf("value %q leaked into the log: %q", leaked, logs.String())
+		}
+	}
+}
+
+// TestSkillsFrontmatterSecretRefusedNormalized: ExplicitSecrets повторяет
+// разбор секретных полей Secrets — короткий пароль (DB_PASSWORD), остаток
+// Authorization: Basic и значение Cookie тоже отказ во frontmatter (он не
+// маскируется), а benign frontmatter отдаётся дословно без ***.
+func TestSkillsFrontmatterSecretRefusedNormalized(t *testing.T) {
+	shortPass := "pass" + "12"
+	basicCred := base64.StdEncoding.EncodeToString([]byte("user" + ":" + "secret"))
+	cookieVal := "abc" + "12345"
+	otherVal := "xyz" + "98765"
+	cookie := "session=" + cookieVal + "; other=" + otherVal
+
+	dir := t.TempDir()
+	writeSkill(t, dir, "short", "---\nname: short\ndescription: \"Uses "+shortPass+" here.\"\n---\n# short\n", nil)
+	writeSkill(t, dir, "basic", "---\nname: basic\ndescription: \"Auth "+basicCred+" here.\"\n---\n# basic\n", nil)
+	writeSkill(t, dir, "cookie", "---\nname: cookie\ndescription: \"Cookie "+cookieVal+" here.\"\n---\n# cookie\n", nil)
+	benignMD := skillMarkdownString("benign", "Benign frontmatter stays verbatim.")
+	writeSkill(t, dir, "benign", benignMD, nil)
+
+	srv := diskServer("tool", dir)
+	srv.Env = map[string]string{"DB_PASSWORD": shortPass, "NODE_ENV": "production"}
+	srv.Headers = map[string]string{
+		"Authorization": "Basic " + basicCred,
+		"Cookie":        cookie,
+		"Accept":        "application/json",
+	}
+	m, _, logs := diskManager(t, srv)
+	cs := skillsClient(t, m.Server())
+	res := listResult(t, cs)
+
+	for _, name := range []string{"short", "basic", "cookie"} {
+		uri := "skill://mcprig/tool/" + name + "/SKILL.md"
+		if skillByURI(entriesFromSDK(res.Skills), uri) != nil {
+			t.Fatalf("frontmatter с секретом (%s) не отклонён: %s", name, uri)
+		}
+		if _, err := skillGet(t, cs, uri); err == nil || !strings.Contains(err.Error(), "секрет") {
+			t.Fatalf("get %s = %v, ждали отказ по секрету", name, err)
+		} else {
+			for _, leaked := range []string{shortPass, basicCred, cookieVal, otherVal} {
+				if strings.Contains(err.Error(), leaked) {
+					t.Fatalf("секрет %q утёк в ошибку get %s: %v", leaked, name, err)
+				}
+			}
+		}
+	}
+	skipped := metaSkills(t, res).Skipped
+	if len(skipped) != 3 {
+		t.Fatalf("skipped = %+v, want 3", skipped)
+	}
+	for _, skip := range skipped {
+		if !strings.Contains(skip.Reason, "секрет") {
+			t.Errorf("frontmatter refusal not reported: %+v", skip)
+		}
+		for _, leaked := range []string{shortPass, basicCred, cookieVal, otherVal} {
+			if strings.Contains(skip.Reason, leaked) {
+				t.Errorf("секрет %q утёк в причину пропуска: %q", leaked, skip.Reason)
+			}
+		}
+	}
+
+	benignURI := "skill://mcprig/tool/benign/SKILL.md"
+	entry := skillByURI(entriesFromSDK(res.Skills), benignURI)
+	if entry == nil {
+		t.Fatalf("benign скилл пропал: %+v", res.Skills)
+	}
+	wantFM, err := parseSkillFrontmatter([]byte(benignMD))
+	if err != nil {
+		t.Fatalf("benign frontmatter: %v", err)
+	}
+	if !reflect.DeepEqual(entry.Frontmatter, wantFM) {
+		t.Fatalf("benign list frontmatter = %#v, want %#v", entry.Frontmatter, wantFM)
+	}
+	got, err := skillGet(t, cs, benignURI)
+	if err != nil {
+		t.Fatalf("get benign = %v", err)
+	}
+	if !reflect.DeepEqual(got.Frontmatter, wantFM) || strings.Contains(got.Frontmatter.Description(), "***") {
+		t.Fatalf("benign get frontmatter = %#v, want %#v без маски", got.Frontmatter, wantFM)
+	}
+	rr, err := cs.ReadResource(context.Background(), &mcp.ReadResourceParams{URI: benignURI})
+	if err != nil {
+		t.Fatalf("read benign SKILL.md: %v", err)
+	}
+	if body := rr.Contents[0].Text; body != benignMD || strings.Contains(body, "***") {
+		t.Fatalf("benign SKILL.md = %q, want %q байт-в-байт без маски", body, benignMD)
+	}
+	for _, leaked := range []string{shortPass, basicCred, cookieVal, otherVal} {
+		if strings.Contains(logs.String(), leaked) {
+			t.Fatalf("секрет %q утёк в лог: %q", leaked, logs.String())
 		}
 	}
 }

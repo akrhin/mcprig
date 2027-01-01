@@ -1,6 +1,7 @@
 package mcpserver
 
 import (
+	"context"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -16,7 +17,9 @@ func TestUnknownToolCheckedAgainstCache(t *testing.T) {
 	var dials int32
 	m := testManager(&config.Config{Servers: []*config.Server{stdio("alpha")}}, &dials, 0)
 	defer m.Close()
-	m.storeTools(m.find("alpha"), []*mcp.Tool{{Name: "echo"}})
+	if err := m.storeTools(context.Background(), m.find("alpha"), []*mcp.Tool{{Name: "echo"}}); err != nil {
+		t.Fatalf("storeTools: %v", err)
+	}
 	cs := clientFor(t, m.Server())
 
 	res := call(t, cs, "invoke_command", map[string]any{
@@ -25,7 +28,7 @@ func TestUnknownToolCheckedAgainstCache(t *testing.T) {
 	if !res.IsError {
 		t.Fatalf("неизвестный инструмент прошёл: %s", resultText(t, res))
 	}
-	if got, want := resultText(t, res), `Error: неизвестный инструмент "nope" у сервера "alpha"`; got != want {
+	if got, want := resultText(t, res), `неизвестный инструмент "nope" у сервера "alpha"`; got != want {
 		t.Fatalf("текст:\n%s\nожидался:\n%s", got, want)
 	}
 	if got := atomic.LoadInt32(&dials); got != 0 {
@@ -38,7 +41,9 @@ func TestKnownToolPassesWarmCache(t *testing.T) {
 	var dials int32
 	m := testManager(&config.Config{Servers: []*config.Server{stdio("alpha")}}, &dials, 0)
 	defer m.Close()
-	m.storeTools(m.find("alpha"), []*mcp.Tool{{Name: "echo"}})
+	if err := m.storeTools(context.Background(), m.find("alpha"), []*mcp.Tool{{Name: "echo"}}); err != nil {
+		t.Fatalf("storeTools: %v", err)
+	}
 	cs := clientFor(t, m.Server())
 
 	res := call(t, cs, "invoke_command", map[string]any{
@@ -67,7 +72,9 @@ func TestDeniedToolWinsOverCache(t *testing.T) {
 	}
 	m := testManager(cfg, &dials, 0)
 	defer m.Close()
-	m.storeTools(m.find("alpha"), []*mcp.Tool{{Name: "echo"}})
+	if err := m.storeTools(context.Background(), m.find("alpha"), []*mcp.Tool{{Name: "echo"}}); err != nil {
+		t.Fatalf("storeTools: %v", err)
+	}
 	cs := clientFor(t, m.Server())
 
 	res := call(t, cs, "invoke_command", map[string]any{

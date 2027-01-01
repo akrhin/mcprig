@@ -19,7 +19,7 @@ func TestCallbackURLFromPublicURL(t *testing.T) {
 		"http://192.168.1.92:9088/proxy": "http://192.168.1.92:9088/proxy/oauth/callback",
 	}
 	for publicURL, want := range cases {
-		got, err := CallbackURL(publicURL, "127.0.0.1", 9091)
+		got, err := CallbackURLFor(publicURL, "127.0.0.1", 9091, false)
 		if err != nil {
 			t.Fatalf("%s: %v", publicURL, err)
 		}
@@ -32,9 +32,9 @@ func TestCallbackURLFromPublicURL(t *testing.T) {
 // TestCallbackURLUnchangedWithoutPublicURL: без publicUrl адрес собирается
 // как раньше — Host панели и её порт.
 func TestCallbackURLUnchangedWithoutPublicURL(t *testing.T) {
-	got, err := CallbackURL("", "192.168.1.92", 9088)
+	got, err := CallbackURLFor("", "192.168.1.92", 9088, false)
 	if err != nil {
-		t.Fatalf("CallbackURL: %v", err)
+		t.Fatalf("CallbackURLFor: %v", err)
 	}
 	if want := "http://192.168.1.92:9088/oauth/callback"; got != want {
 		t.Fatalf("получено %q, ожидалось %q", got, want)

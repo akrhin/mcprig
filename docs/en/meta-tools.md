@@ -30,9 +30,9 @@ alone.
 | `list_prompts` | prompts of the servers that expose them |
 | `get_prompt` | render one prompt with arguments |
 
-Every error below is returned as a normal tool result with `isError: true` and
-one text item whose text starts with `Error: `. The MCP call itself does not
-fail.
+An mcprig error below is returned as a normal tool result with `isError: true`
+and one text item carrying the error text itself, with no `Error: ` prefix. The
+MCP call itself does not fail.
 
 ## Nested sets
 
@@ -59,7 +59,7 @@ whose root is not a nested set, or whose child the set does not have, is an
 error naming the alternatives:
 
 ```text
-Error: неизвестный сервер "rig-b/nope": у вложенного набора "rig-b" нет сервера "nope"; его серверы: lemonade, context7
+неизвестный сервер "rig-b/nope": у вложенного набора "rig-b" нет сервера "nope"; его серверы: lemonade, context7
 ```
 
 Cascade example — a client's set `work` holds three proxies, and only `rig-b`
@@ -114,62 +114,100 @@ Input: `{"server": "rig-b", "probe": false, "depth": 2}` or
 `{"filter": "code"}` (`filter`, `server`, `probe` and `depth` are optional;
 `filter` and `server` cannot be combined). The filter is matched
 case-insensitively against name, description and tags **before** any
-connection: a filtered-out server is never dialed.
+connection: a filtered-out server is never dialed. In Code Mode (`execute`) `r`
+is the parsed JSON object itself (`r.servers`); raw MCP carries the same JSON
+in `content[0].text` and sets no `structuredContent`; protocol `_meta` such as
+`chain`/`chainError` is visible only on raw `result._meta`, not in `r`.
 
 ```json
 {
   "servers": [
     {
       "name": "echo",
+      "description": "",
       "type": "stdio",
       "enabled": true,
       "healthy": true,
+      "state": "ready",
       "command": "echo",
       "tags": ["fixture"],
-      "approval": "quarantine"
+      "tools": 3
+    },
+    {
+      "name": "context7",
+      "description": "library documentation",
+      "type": "remote",
+      "enabled": true,
+      "healthy": null,
+      "unknown": true,
+      "state": "unloaded",
+      "url": "https://context7.example/mcp",
+      "tools": 0,
+      "last_error": "context7: EOF",
+      "last_error_at": "2026-12-26T10:00:00Z"
     }
   ],
-  "version": "dev"
+  "version": "dev",
+  "approval_mode": "quarantine"
 }
 ```
 
 | field | meaning |
 | --- | --- |
 | `name` | server name |
-| `description` | present when the config has one |
+| `description` | always present: the config description, else the server's `hint` (for example `keenable`'s built-in one), else an empty string `""` |
 | `hint` | one line on when this server is the right one and where to start. The built-in table covers the servers this build knows; a set's own `hint` field wins over it, and an unknown server without one has no `hint` key at all |
 | `type` | `stdio` or `remote` |
-| `enabled` | from the config; a disabled server is not probed and is reported `healthy: true` |
-| `healthy` | result of a probe; `false` for a broken config or a failed connect. A probe that could not get a free slot is reported `true` and is not cached — see `unknown` |
-| `unknown` | `true` when the probe never started (no free slot): `healthy: true` here means "not sick", not "checked" |
-| `state` | `unloaded`: the idle sweep closed the server, so no probe ran — `healthy: true` means "not sick", not "checked", and the next call dials it again |
-| `error` | probe error text, present with `healthy: false` |
+| `enabled` | from the config; a disabled server is not probed and is reported `state: "ready", healthy: true`, unless its config was rejected (`state: "error", healthy: false` with `error`) |
+| `healthy` | nullable boolean: `true`/`false` after a probe or check; `null` exactly when health is unknown (`unknown: true`). `false` for a broken config or a failed connect |
+| `unknown` | `true` exactly when `healthy` is `null`: the probe did not run (`probe: false`, no free probe slot, cancelled probe) or the server was unloaded after idling |
+| `state` | always present: `ready` (probe passed, valid config, or disabled server — `healthy: true`), `error` (probe failed or config rejected — `healthy: false` with `error`), `unknown` (probe did not run — `healthy: null, unknown: true`), `unloaded` (the idle sweep closed the server, so the probe was skipped — `healthy: null, unknown: true`; the next call dials it again) |
+| `error` | error of the current probe or config: a rejected config or the latest probe's error; omitted when the config is valid and the probe is healthy. It is a current status, not history: a fresh successful probe clears it, and `unknown`/`unloaded` rows carry no `error` key at all (an earlier failure stays in `last_error`). A rejected config (`ConfigError`) wins over `enabled: false` and `probe: false`: the row is `state: "error", healthy: false` with `error` and no probe runs |
 | `isolation` | `bwrap` when the sandbox is applied; `без изоляции: <причина>` when it was requested but bubblewrap could not start (`onUnavailable: warn`/`allow`); `нет: конфиг отвергнут` when the record has a `_configError`; absent only for a valid server without a `sandbox` block |
-| `url` | remote servers: the address, with the server's own secrets masked |
+| `url` | remote servers: the address, with the server's own secrets masked — a userinfo password (`https://alice:<password>@host:8443/sse`) becomes `https://alice:***@host:8443/sse` while the username, host, port and path stay visible; a public URL without a password, token or secret query is unchanged, and a password shorter than 4 characters masks the whole URL and userinfo |
 | `command` | stdio servers: the first word of `command` — the executable — masked the same way |
-| `tools` | size of the catalog the set already holds, so the number costs no dial; absent until the catalog has been read once |
+| `tools` | integer always present: size of the catalog the set already holds (0 while the catalog has not been read or is unknown), so the number costs no dial |
 | `visible` | how many of `tools` this key really sees; present only when a profile or a `permissions` rule cut the list to a non-empty part — a key cut down to nothing shows no `visible`, because the field is omitted at `0` |
-| `approval` | `quarantine` when the set checks descriptors against `tools.lock.json`; absent for a process that keeps no such record |
+| `last_error` | last recorded failure — a probe, dial or initialization, a call timeout, or a failed request, catalog, tool-list or command read on the session — not cleared by later successful calls, probes or idle unload, so its presence does not mean the server is failing now (judge the current state by `healthy`/`state`/`error`); on one line, at most 500 runes (never cutting a UTF-8 rune or a `***` mask), masked with the secrets of the whole set when written and scrubbed again when read, so one server's error cannot reveal another server's key even after a reload drops the server that owned it; absent until the first failure |
+| `last_error_at` | RFC3339 UTC timestamp of `last_error`; the two keys are present together only when the final `last_error` text is non-empty, otherwise both are absent |
+| `approval_mode` | top-level only: `quarantine` when the set checks descriptors against `tools.lock.json`; absent for a process that keeps no such record. Not repeated on server rows: it is the set's mode, not a server in quarantine |
 | `kind` | `set` when the downstream is itself a set (see [Nested sets](#nested-sets)); absent for a leaf server. The `tools` count of such a row is the set's own catalog — the ten meta-tools — not the tree behind it |
 | `chain` | names of the nested set's enabled servers, best effort; absent when empty, or when the set is old or did not answer |
 | `parent` | expanded tree only: the path of the row's parent (`rig-b`, or `rig-b/child` deeper) |
 | `depth` | expanded tree only: `1` for a direct child of the addressed server, `2` below it |
 | `tags` | from the config, when present |
-| `version` | build version of the proxy |
+| `version` | top-level: build version of the proxy |
 
 The server's `env` and `headers` are never part of the answer: only the
-executable of `command` and the masked `url` are shown.
+executable of `command` and the masked `url` are shown. Nested-set rows use the
+same health matrix: `healthy` may be `null` and `state`/`unknown` follow it; an
+old or partially updated nested set reporting `healthy: true, unknown: true`
+without `state` is normalized to `healthy: null, unknown: true, state:
+"unknown"`, and a child's `state: "unloaded"` stays `unloaded`.
 
 Health probes run concurrently, at most 8 at once, with a 15 s timeout and a
-15 s cache that also remembers failures. A probe cancelled by the caller
+15 s cache that also remembers failures. With `probe: true` (the default) a
+probe only initializes the server and reads `tools/list` for the health check;
+it never calls a downstream tool and changes no data. A probe cancelled by the caller
 (`context canceled`) is not an outcome: it is not cached, and the row answers
-`unknown: true`.
+`healthy: null, unknown: true, state: "unknown"`. A passed probe answers
+`healthy: true, state: "ready"`; a failed probe `healthy: false, state: "error"`
+with the reason in `error`; an idle-unloaded server `healthy: null, unknown:
+true, state: "unloaded"`.
+
+`healthy: null` with `unknown: true` is a neutral state — not checked or
+unloaded after idling — never "sick" and not a failure. The panel and health
+checks treat it as neutral: no `server.unhealthy` event or alert is emitted for
+it, and returning from `null` to `ready` is not reported as a recovery; a red
+error status appears only for `healthy: false`. The health note skips a `null` row without touching the remembered state or `notify.last`: an `unhealthy → null → unhealthy` sequence emits no extra `server.unhealthy` event or log line, and only `healthy: true` clears an alert.
 
 `server` expands one address into a tree instead of listing the outer set: the
 value is a nested set or a path inside one, `depth` is 1 by default and 2 at
 most, and `probe` (default `true`) asks the inner set for the health of its
-children. With `probe: false` no child is dialed and every row is
-`healthy: true, unknown: true`. Without `server`, `depth: 2` appends the direct
+children. With `probe: false` no child is dialed and rows whose health was not
+checked are `healthy: null, unknown: true, state: "unknown"` (a broken config
+stays `error` with `healthy: false`, a disabled server `ready` with `healthy:
+true`). Without `server`, `depth: 2` appends the direct
 children of every nested set after the top-level rows, as rows with `depth: 2`
 and `parent` set to the set's name; their own children are not included.
 `depth: 1`, the default, leaves the answer as it was.
@@ -177,7 +215,8 @@ and `parent` set to the set's name; their own children are not included.
 The tree comes from the nested set's own `list_servers` with the same `probe`.
 Without `probe` the snapshot is cached for 60 s and an error for 15 s, and one
 inventory read is bounded by 3 s so `list_servers` never waits on someone
-else's probes. With `probe: true` the inner set probes its children, each probe
+else's probes. A read aborted by the caller is not cached; the set's own 3 s
+timeout is a set error and is cached for 15 s. With `probe: true` the inner set probes its children, each probe
 living up to 15 s, so that read gets a budget of the probe timeout plus 5 s. A
 nested set whose `chain` could not be read keeps `kind: "set"` and gets the
 reason in `_meta.chainError`, keyed by the server name; a hint the config does
@@ -192,15 +231,29 @@ not give is generated for a set: `Вложенный набор mcprig: его �
 | What it is for | Find the right tool of the whole set from a task in words, not from a tool name, and get a ready call back |
 | When to use | The client does not know the set's tool names; the task is easier to describe than to name: `find a symbol in code`, `open a PDF`, `search the web` |
 | When to leave off | A known name is at hand — `list_commands` or `describe_commands` costs less. `search_tools` itself needs no `search` block; the dense and rerank layers are separate switches (see [When to leave the layer off](#when-to-leave-the-layer-off)) |
-| What it costs | One lexical pass over the whole catalog, no network; with a `search` block, one embedding call, one deciding call, or both, inside one 10 s budget |
+| What it costs | One lexical pass over the cached catalog, no network, plus a cold catalog collection bounded by 4 s (`searchCatalogBudget`); with a `search` block, one query embedding and/or one deciding call, bounded by `search.query_embed_timeout` and `search.rerank_timeout` (4 s each by default, 8 s together inside the 10 s budget); a timeout falls back to the computed order and marks the layer `unavailable` |
 
-Input: `{"query": "find a symbol in code", "server": "alpha", "limit": 3}`.
+In Code Mode (`execute`) `r` is the parsed JSON object itself
+(`r.results`, `r.rerank`, `r.dense`, …); raw MCP carries the same JSON in
+`content[0].text` and sets no `structuredContent`, and protocol `_meta` is not
+part of `r`.
+
+Input: `{"query": "find a symbol in code", "server": "alpha", "limit": 3, "read_only": true}`.
 `query` is required and describes the task in words; `server` narrows the search
 to one server, a nested set or one child by path (`rig-b/lemonade`); `limit` is
 5 by default, `0` or an omitted value selects that default, 1..25 are valid, and
 a negative or larger value is refused with
 `limit: допустимо 0..25 (0 или без значения — 5 по умолчанию)` instead of being
-silently clamped. `query` is trimmed of surrounding spaces and may be at most
+silently clamped. `read_only` (optional) keeps only tools whose upstream
+explicitly advertises `readOnlyHint: true`; a missing or `false` hint excludes
+the tool (default-deny). The filter selects candidates before the top-30 slice
+in both the lexical list and the dense list, the merged pool is cut to 30
+before rerank, and a final filter after merge and rerank stays a safety net
+before safe-intent ordering and `limit`; a read-only tool ranked below 30
+destructive hits is still found, the deciding model gets at most 30 read-only
+candidates, while the dense cache and fingerprint still cover the whole catalog
+and do not depend on `read_only`. `query` is
+trimmed of surrounding spaces and may be at most
 4096 bytes; a longer query is refused before the search runs and before
 anything is journaled: `query: допустимо до 4096 байт (сейчас <N>)`.
 
@@ -214,37 +267,111 @@ they are left out of the index, so a result never points at a second
 two nested levels at most. A result
 behind a set carries the path in `server` (`rig-b/lemonade`), and its
 `call.parameters` placeholders are filled by one `describe_commands` inside
-that set for the final hits. When a child's catalog cannot be read, it lands
+that set for the final hits, bounded by the remaining pipeline budget: when
+that budget expires first, the hits are still returned with empty `parameters`.
+When a child's catalog cannot be read, it lands
 in `unavailable` with the path and the reason; a set with more than 8 enabled
 servers reports `каталог вложенного набора усечён: серверов больше 8`, and a
 set whose index reaches 2000 documents reports `… больше 2000 документов`,
 instead of silently dropping the tail. An old nested set (no `probe`) is
-reported as `unavailable`; its children are not searched.
+reported as `unavailable`; its children are not searched. Nested hits carry
+annotations from the nested `list_commands`/catalog, with `annotations.title`
+scrubbed like any other secret; `read_only` and safe-intent ordering apply to
+nested hits too.
 
 Ranking fuses two lists by reciprocal rank fusion (k = 60): the lexical BM25F
 list and, when the `search` block configures embeddings, the dense cosine list.
 Each keeps its top 30, and a tool both lists rank high outranks one strong hit in
 a single list. Dense candidates below a cosine of 0.2 are noise and are dropped,
-so an empty answer is possible.
+so an empty answer is possible. The dense layer reports `skipped` only when it
+was expected — vectors scored (`applied`), or `read_only: true` while the
+vectors are still `warming` — and the final answer pool is empty, because
+neither the merge nor the lexical fallback returned anything; when dense scored
+vectors but BM25 hits remain, or while `warming` with `read_only: true` and
+read-only lexical hits remain, the state stays `applied` or `warming`. Without a dense list the lexical hits keep the
+BM25 scale and are not passed through RRF: `score_kind` stays `bm25` and `score`
+equals `score_raw`. Rerank only reorders the pool and never rewrites `score`,
+`score_raw` or `score_kind`. A query carrying a safe intent (`dry run`,
+`dry-run`, `without affecting`, `without changing`, `without modifying`,
+`read only`, `read-only`, `safe`, `simulate`, `sandbox`) stably moves hits with
+`destructiveHint: true` after the rest; scores and the order inside each group
+stay as computed. Russian intent words are matched through a fixed static table
+of word forms (for example `символ`/`определение` → `symbol`/`definition`,
+`вызывает`/`вызовы`/`ссылки` → `callers`/`references`,
+`мёртвый`/`неиспользуемый` → `unused`/`dead`/`unreferenced`): a second BM25F
+pass runs only when the query contains one of those forms and adds its score
+weighted `synonymBoost` 0.4 to the main BM25F score. `score_kind` stays `bm25`
+and `score` equals `score_raw`; when the table matches, both hold that sum
+rounded to three decimals (`roundScore`), otherwise plain BM25F. A query
+without those forms, every English one included, keeps its score and order
+unchanged. The table is not a general translator: words outside it are not
+translated (`сайты список` matches only through server aliases or
+descriptions), and English `dead code` without dense or rerank is still
+searched worse, including when `server` narrows the search; add English
+keywords or narrow `server` when a Russian query finds nothing.
 
 ### Pipeline and states
 
 | stage | what it does | when it runs | what it costs |
 | --- | --- | --- | --- |
-| lexical | BM25F over the whole catalog: name ×3, server ×2, description ×1, `k1 = 1.2`, `b = 0.75`, IDF over the whole catalog; a whole-phrase hit in the name adds 8, a query equal to the name adds 10 | always | no network call of its own |
+| lexical | BM25F over the whole catalog from the cached corpus: name ×3, server ×2, description ×1, `k1 = 1.2`, `b = 0.75`, IDF over the whole catalog; a whole-phrase hit in the name adds 8, a query equal to the name adds 10; a second pass adds weighted Russian intent synonyms (`synonymBoost` 0.4) | always | no network call of its own |
 | dense | embeds the query and scores documents by cosine; candidates below 0.2 are dropped | `embeddings_endpoint` and `embeddings_model` are both set | one network call; the catalog text leaves the host; vectors come from `vector_cache` or from memory |
 | fusion | reciprocal rank fusion with `k = 60`; each list keeps its top 30 | both lists exist (dense applied); otherwise the lexical list goes on | nothing |
-| rerank | the deciding model sees the task and the candidate pool — up to 30 without dense, up to 60 when both lists fuse — and lifts its pick to the front; criteria are quoted by `strconv.Quote` and labelled as data, not instructions | `rerank_model` is set | one network call, its price and its delay |
-| fallback | keeps the order computed so far | timeout, 429, 5xx, unreadable JSON | nothing; the answer says `unavailable` and why |
+| rerank | the deciding model sees the task and the candidate pool — up to 30 without dense or with `read_only`, up to 60 when both lists fuse without `read_only` — and lifts its pick to the front; criteria are quoted by `strconv.Quote` and labelled as data, not instructions | `rerank_model` is set | one network call, its price and its delay |
+| fallback | keeps the order computed so far | timeout, network error, 429, 5xx, non-200, unreadable JSON | nothing; the answer says `unavailable` and why |
 
-The dense and the deciding call share one 10 s budget; the lexical catalog is
-outside it, because a cold downstream may take longer. `dense` reports `off`,
-`applied`, `warming` or `unavailable`; `rerank` reports `off`, `applied`,
-`skipped` or `unavailable`. Each layer has its own pause with the same ladder —
-30 s, doubled up to 5 min: the dense pause opens when the catalog warm-up fails,
-the rerank pause on its own failure; a failed query embedding is simply retried
-by the next search. While a layer's pause runs, its request is not sent and the
-answer keeps saying `unavailable` with the stored reason.
+The pipeline layers have a 10 s budget that starts after catalog collection,
+and each network call is also capped at 8 s;
+`search.query_embed_timeout` and `search.rerank_timeout` are Go durations,
+4 s each by default: absent, empty or `0s` uses 4 s, while a malformed or
+negative value is refused when the set is saved with the field named, and a
+value above the 8 s request cap or the 10 s budget does not wait longer. A
+layer timeout — its own deadline, the network client's timeout or a timeout
+while reading the response body — keeps the already computed order and reports
+`dense: "unavailable"`/`rerank: "unavailable"`
+with the reason in `dense_error`/`rerank_error`, without opening the 30 s
+pause; a rerank timeout is not repeated either, so the next search calls the
+model again. A real rerank
+failure — network error, non-200 answer or unreadable JSON — opens the rerank
+pause, and a 429 or 5xx is repeated once first; a failed catalog warm-up opens
+the dense pause, and each layer keeps its own pause ladder with the same
+steps — 30 s, doubled up to 5 min. A failed query embedding is retried by the
+next search and opens no pause; background vector warm-up never blocks the
+answer. Parallel catalog warm-ups keep an outcome per catalog fingerprint (up to
+8), so a timeout of one fingerprint ends its `warming` without a pause while a
+success of another neither leaves it `warming` nor hides its result. The lexical catalog stays outside the pipeline budget: a cold
+collection has its own `searchCatalogBudget` of 4 s: servers that answered give
+results, and only servers unfinished at that deadline — classified at error
+time by the collection budget (saved `budget` flag, not error text) — are listed
+in `pending_servers` (sorted server paths: top-level names carry no set prefix,
+while a narrowed request `server: "root/child"` may list that passed path with
+its prefix) with `index_complete: false`; an explicit server error, including its own
+`requestTimeout` under 4 s with `context deadline exceeded`, stays in
+`unavailable` only. A complete index omits both keys (no `index_complete` means
+full). With an incomplete index and an empty result, `no_match: true` stays and
+`hint` adds that part of the servers was not indexed within the collection
+budget (pointing at `pending_servers`), so missing hits may be due to that,
+suggesting a repeat or `server`. The tokenized BM25 corpus (documents, DF/IDF)
+is cached as one immutable snapshot per catalog and aliases fingerprint,
+rebuilt only when that fingerprint changes; before building, the catalog is
+sorted stably by `(server, command_name, description)`, and hits order by
+score, then shorter `command_name`, then `server`, then `command_name`, so
+results match a recount from scratch, `score`/`score_raw` included.
+Final hits (after `limit`) are checked read-only against `tools.lock.json` for
+approval drift: `changed: true` marks a top-level hit whose full raw descriptor
+(name, description, `inputSchema`, `outputSchema`, annotations, hashed before
+secret scrubbing, so `***` masking does not affect it) differs from the
+approved entry; nested hits receive no mark with a healthy lock, as on
+`list_commands` nested paths; an unchanged tool, empty lock path or missing
+lock adds no key, an unreadable or unparsable lock marks every final hit (nested
+included) `changed: true`, and a changed tool is not hidden and its score is
+not lowered. `dense` reports `off`, `applied`, `warming`,
+`skipped` or `unavailable` (`skipped` when the dense layer was expected —
+vectors scored, or `read_only` while the catalog is still `warming` — and the
+final answer pool is empty); `rerank`
+reports `off`, `applied`, `skipped` or `unavailable`. While a layer's pause
+runs, its request is not sent and the answer keeps saying `unavailable` with
+the stored reason.
 
 ### When to leave the layer off
 
@@ -252,8 +379,13 @@ answer keeps saying `unavailable` with the stored reason.
   alone finds the tool, with no endpoint and no added delay.
 - No external endpoint may be reached from the host.
 - Privacy: dense sends names, server names and full descriptions; rerank sends
-  up to 30 descriptions, or up to 60 when dense is on.
+  up to 30 descriptions (always at most 30 with `read_only`), or up to 60 when
+  dense is on without `read_only`.
 - Latency must be predictable: both layers add a network call to the search.
+- Russian words listed in the intent table (for example `мёртвый код`) match
+  English terms through the weighted synonym pass without dense or rerank;
+  words outside the table and English `dead code` without these layers still
+  rank worse, including with `server` narrowing.
 
 Every call also lands in the set's query journal, `stats/queries-YYYY-MM-DD.jsonl`:
 the query text is kept after trimming surrounding spaces, at most 4096 bytes;
@@ -266,9 +398,11 @@ tool parameters are not (see [configuration.md](configuration.md#query-journal))
       "server": "serena",
       "command_name": "find_symbol",
       "score": 0.032787,
-      "score_kind": "cosine",
+      "score_kind": "rrf",
       "score_raw": 0.741,
       "description": "Finds symbols and code entities (classes, methods, etc.) based on the given name path pattern.…",
+      "readOnlyHint": true,
+      "destructiveHint": false,
       "call": {
         "server": "serena",
         "command_name": "find_symbol",
@@ -285,32 +419,72 @@ tool parameters are not (see [configuration.md](configuration.md#query-journal))
 | field | meaning |
 | --- | --- |
 | `results` | best match first by the fused score; empty when nothing matched |
-| `score` | reciprocal rank fusion value: `1/(60 + rank)` from every list that ranked the tool, summed. Comparable within one answer, not across searches |
-| `score_kind` | the scale of `score_raw`: `bm25` for a lexical hit, `cosine` for a dense one. A tool both lists ranked is reported as the dense hit |
-| `score_raw` | its score on that scale before fusion, three decimals |
-| `no_match` | `true` together with `results: []` when no candidate passed: the catalog answered and has nothing for this task. Absent otherwise |
-| `rerank` | the deciding model: `off` (not configured), `applied` (its pick was honoured), `skipped` (there was nothing to choose from), `unavailable` (the call failed, or its pause after a failure is running — the order is the one already computed) |
+| `score` | with `score_kind: "rrf"` — reciprocal rank fusion `1/(60 + rank)` summed over the lists that ranked the tool (~0.016–0.033; do not filter by `score > 1`); with `score_kind: "bm25"` — the BM25F score, equal to `score_raw` (with matched Russian table forms: main BM25F plus the `synonymBoost` 0.4 contribution, rounded to three decimals). Comparable within one answer, not across searches |
+| `score_kind` | the scale in force: `bm25` when only the lexical list ran, `rrf` when lexical and dense lists were fused; rerank only reorders and never changes it |
+| `score_raw` | the raw score on its own scale before fusion, three decimals: BM25F for a lexical hit or cosine for the dense first track; with `bm25` it equals `score` |
+| `readOnlyHint` | upstream `ToolAnnotations.readOnlyHint` as is: `true` or `false` (`false` is the MCP default when an `annotations` object is present), or `null` when the upstream sent no `annotations` object. It is an unverifiable upstream hint, not a safety guarantee — check the tool's purpose and schema with `describe_commands` before calling, especially for an unfamiliar or untrusted server |
+| `destructiveHint` | upstream `ToolAnnotations.destructiveHint`: `true`, `false`, or `null` when not declared (including no `annotations` object). A missing hint is not a guarantee that the tool is safe |
+| `changed` | `true` on a final result item whose full raw descriptor — name, description, `inputSchema`, `outputSchema`, annotations, hashed before secret scrubbing — differs from the approved entry in `tools.lock.json`, or when the lock is unreadable or unparsable; computed read-only for the final hits after `limit`. With a healthy lock only top-level hits are checked; nested hits get no mark (as on `list_commands` nested paths). Absent when unchanged, with an empty lock path, a missing lock or no entry for the tool. The tool is not hidden and its score is not lowered |
+| `no_match` | `true` together with `results: []` and `hint` when no candidate passed: the catalog answered and has nothing for this task. Absent otherwise; also kept when the index is incomplete |
+| `hint` | present with `no_match: true`: a Russian line recommending English keywords (for example `host list`, `dry run`) or narrowing `server`; with `read_only: true` a separate hint says only explicit upstream `readOnlyHint: true` is kept and suggests repeating without `read_only` or checking `list_commands`, without echoing the query; with `index_complete: false` it adds that part of the servers was not indexed within the collection budget (pointing at `pending_servers`), so missing hits may be due to that, and suggests repeating or passing `server` |
+| `rerank` | the deciding model: `off` (not configured), `applied` (its pick was honoured), `skipped` (there was nothing to choose from), `unavailable` (the call failed or timed out, or its pause after a failure is running — the order is the one already computed) |
 | `rerank_error` | one-line reason, present only with `rerank: "unavailable"` |
 | `rerank_ms` | how long the deciding call took; absent when it was not made |
-| `dense` | the dense layer: `off` (not configured), `applied` (vectors scored), `warming` (the catalog vectors are being computed in the background, so this answer is lexical), `unavailable` (configured, but it did not answer) |
+| `dense` | the dense layer: `off` (not configured), `applied` (vectors scored), `warming` (the catalog vectors are being computed in the background, so this answer is lexical), `skipped` (`applied`, or `read_only` while `warming`, but the final answer pool is empty), `unavailable` (configured, but it did not answer or its pause is running) |
 | `dense_error` | one-line reason, present only with `dense: "unavailable"` |
 | `call` | the invocation to send as is once the placeholders are filled |
 | `description` | the first 220 characters of the tool description |
-| `unavailable` | servers whose catalog could not be read, with the reason — a silent gap would read as "there is no such tool" |
+| `index_complete` | `false` when part of the catalog did not answer within the cold collection budget (`searchCatalogBudget`, 4 s); absent means the whole index was collected |
+| `pending_servers` | sorted server paths of servers whose catalog was unfinished at the collection deadline (classified at error time by the collection budget, not error text); top-level names carry no set prefix, while a narrowed request `server: "root/child"` may list that passed path with its prefix; present only with `index_complete: false`. Servers that failed explicitly — including their own `requestTimeout` under 4 s with `context deadline exceeded` — stay in `unavailable` and are not repeated here |
+| `unavailable` | servers whose catalog could not be read, with the reason (including explicit errors, which never enter `pending_servers`) — a silent gap would read as "there is no such tool" |
 
 `query` is matched word by word against English text: one-letter words, common
 English function words and duplicates are ignored, and simple English endings are
-trimmed, so `references` and `referencing` match. A question written in another
-language than the tool descriptions finds little or nothing and answers
-`results: []` with `no_match: true`; the stemmer is English-only, so rephrase in
-English when in doubt. Only tools this key may call are offered: the profile and
-`permissions` rules filter the answer the same way `list_commands` does. Reading
-a catalog that is not cached yet dials the server, exactly as `list_commands`
-does.
+trimmed, so `references` and `referencing` match. A fixed static table of
+Russian word forms adds English terms in a second pass only when one of its
+forms is present (for example `символ`/`определение` → `symbol`/`definition`,
+`вызывает`/`вызовы`/`ссылки` → `callers`/`references`, `мёртвый`/`неиспользуемый`
+→ `unused`/`dead`/`unreferenced`), weighted `synonymBoost` 0.4 on top of the main
+BM25F; a query without those forms, English included, keeps its score and order
+unchanged. Words outside the table are not translated (`сайты список` matches
+only through server aliases or descriptions), and English `dead code` without
+dense or rerank is still searched worse, including when `server` narrows the
+search. A question written in another language than the tool descriptions —
+or a Russian query without a table form — finds little or nothing and answers
+`results: []` with `no_match: true` and `hint`; add English keywords (for
+example `host list`, `dry run`) or narrow `server`. The stemmer is English-only,
+so rephrase in English when in doubt. `read_only` filters the lexical and dense
+lists before their top-30 slices, cuts the merged pool to 30 before rerank, and
+runs once more after merge and rerank before safe-intent ordering and `limit`.
+Only tools this key may
+call are offered: the profile and `permissions` rules filter the answer the same
+way `list_commands` does.
 
-An empty query is refused with `Error: query обязателен: опишите задачу словами,
+`search_tools` keeps its own raw catalog cache (`searchCat`), separate from the
+catalog used by `list_commands`. A snapshot belongs to the current server entry
+and its `*config.Server`, expires after `searchCatalogCacheTTL` (15 min), and is
+dropped on `notifications/tools/list_changed`, on an explicit catalog `refresh`
+(`list_commands` resets it for any address, including a nested path;
+`describe_commands` resets it for a non-nested server or set, while its nested
+path returns early and does not reset the search cache) and when the entry or
+its configuration changes; an expired or foreign snapshot
+is deleted and read live. A local server unloaded after idling whose snapshot is
+still valid answers from the cache without dialing; indexing a whole nested set
+reads its children's inventory and may dial the unloaded set root. Profiles,
+`permissions` (including `deny`), `visibleNames`, `visibleDocs` and `read_only`
+apply over the snapshot on every request for each caller, so no tool leaks
+between profiles or clients. The `read_only` filter and `changed` mark follow
+the catalog snapshot (current or cached within 15 min); quarantine checks and
+preflight at call time (`toolForCall` on `e.tools`, dialing live only when
+quarantine is enabled and `e.tools` is empty) use the live entry catalog, never
+`searchCat`. A catalog not cached yet dials the server, and the cold collection
+is bounded by `searchCatalogBudget` (4 s); see
+[Pipeline and states](#pipeline-and-states).
+
+An empty query is refused with `query обязателен: опишите задачу словами,
 например "найти символ в коде"`; a name the set does not have gives
-`Error: неизвестный сервер "nope"`.
+`неизвестный сервер "nope"; …` with the server list, up to three close-name
+suggestions and a next-call example (see [list_commands](#list_commands)).
 
 ## list_commands
 
@@ -324,26 +498,41 @@ Input is one of two forms:
 | `{"server": "rig-b", "depth": 2}` | a nested set: its own ten meta-tools first, then the catalogs of its children inline (at most 8), each row's `server` a path |
 | `{"prefix": "se"}` | with `server` or `servers`: keep only command names starting with the prefix (case-insensitive); no match gives `[]` |
 | `{"detail": "names"}` | with `server` or `servers`: names only — an array of strings, or arrays keyed by server |
-| `{"detail": "brief"}` | with `server` or `servers`: the name plus the first line of the description, cut at 80 characters on a word boundary |
-| `{"detail": "signatures"}` | with `server` or `servers`: the name plus its required arguments, `find_symbol(name_path_pattern, relative_path)`; a tool without required arguments reads `()`. Schemas are still available through `describe_commands` |
-| `{"detail": "full"}` | default, and the same as leaving `detail` out: whole entries with descriptions |
+| `{"detail": "brief"}` | with `server` or `servers`: entries with the name plus the first line of the description cut to at most 80 runes at a word boundary when possible (no ellipsis is appended), and `annotations`; no `inputSchema` |
+| `{"detail": "signatures"}` | with `server` or `servers`: the name plus its required arguments only, `find_symbol(name_path_pattern, relative_path)`; a tool without required arguments reads `()`, and optional parameters are omitted — read them with `describe_commands` |
+| `{"detail": "full"}` | entries with descriptions, `annotations` and the real `inputSchema` (`type`/`properties`/`required`/`items`) — only when `detail: "full"` is given explicitly and `MCPRIG_LIST_DETAIL_MAX` does not lower the level |
+| `detail` omitted | compact entries `{server, name, command, description, changed?, annotations}`: the previous compact list plus annotations, no `inputSchema`; `annotations` is always a key, an upstream object or `null` |
 | `{"namesOnly": true}` | **deprecated**: same as `detail: "names"`; when both are given, `detail` wins |
-| `{"maxBytes": 4096}` | with `server` or `servers`: cap the answer, limit 1048576. Unlike `invoke_command` and `invoke_many`, catalog calls have **no default cap**: without the field, or with `0`, the whole catalog arrives; over an explicit cap the answer goes to a file and the marker says how much arrived; a negative or non-numeric value is an error (`maxBytes: не может быть отрицательным`), as in `list_resources`/`list_prompts` |
-| both | `Error: укажите server или servers, но не оба` |
-| neither | `Error: нужен параметр server или servers; например: {"server": "serena"} или {"servers": ["serena", "xerj"]}` |
-| unknown detail | `Error: detail должен быть одним из: names, brief, signatures, full` |
-| bad `depth` | `Error: depth: минимум 1` or `Error: depth: максимум 2` |
+| `{"maxBytes": 4096}` | with `server` or `servers`: cap the answer, limit 1048576. Unlike `invoke_command` and `invoke_many`, catalog calls have **no default cap**: without the field, or with `0`, the whole catalog arrives; over an explicit cap the answer is cut as text — a string with the `[обрезано: …]` marker and a file pointer, not valid JSON — and the marker says how much arrived; a negative or non-numeric value is an error (`maxBytes: не может быть отрицательным`), as in `list_resources`/`list_prompts` |
+| both | `укажите server или servers, но не оба` |
+| neither | `нужен параметр server или servers; например: {"server": "serena"} или {"servers": ["serena", "xerj"]}` |
+| unknown detail | `detail должен быть одним из: names, brief, signatures, full` |
+| bad `depth` | `depth: минимум 1` or `depth: максимум 2` |
+| unknown server | `неизвестный сервер "x"; серверы набора (N): …; возможно, вы имели в виду: …` — the set's servers honestly (up to 20; above that the first 20 and `… (показаны первые 20 из N)`), up to three closest names, and an example `list_commands {"server": "…"}` |
 
-With a top-level set as `server` and `depth` below 2, the answer is the set's
-own catalog — its ten meta-tools — and `_meta.chain` names the next step:
-`{"servers": ["lemonade", "context7"], "address": "rig-b/<server>"}`. `depth:
-2` adds the child catalogs inline instead, so one call names the real tools. A
+In Code Mode (`execute`) `list_commands` returns a bare JS value: an array of
+command objects (or of strings with `detail: "names"`) for `server`, an object
+keyed by server name for `servers`; raw MCP carries the same JSON in
+`content[0].text` with no `structuredContent`. `_meta.chain`,
+`_meta.chainError` and `_meta.refreshDeferred` are protocol fields of the raw
+`CallToolResult` and are not carried in the unwrapped `r` of `execute`.
+
+With a top-level set as `server`, `depth` below 2 and no chain errors, the
+answer is the set's own catalog — its ten meta-tools — and `_meta.chain` names
+the next step: `{"servers": ["lemonade", "context7"], "address":
+"rig-b/<server>"}`. `servers`, `depth: 2` and chain errors add no `_meta.chain`
+(`depth: 2` adds the child catalogs inline instead, so one call names the real
+tools, while chain errors go to `_meta.chainError`). A
 path as `server` already is the addressed child's catalog; `depth` adds nothing
 there. With `servers`, keys are exactly as requested, local names and paths may
 be mixed, and one failed entry is `{"error": "…"}`. A child catalog that could
 not be read for a `depth: 2` expansion is named in `_meta.chainError` keyed by
 `<set>/<child>` (scrubbed); an old nested set's own `_meta.chainError` is passed
-through the same key.
+through the same key. A nested path (`<set>/<server>`) never carries
+`inputSchema`, even with explicit `detail: "full"`: the nested catalog parser
+drops schemas, so use `describe_commands` on the path. Nested entries still
+carry `annotations` from the inner catalog, with `annotations.title` scrubbed
+like any other secret.
 
 ### Detail levels
 
@@ -351,8 +540,8 @@ through the same key.
 | --- | --- | --- | --- |
 | `names` | an array of names only | a shortlist to pick from; the cheapest way to see what a server has | smallest answer, no descriptions |
 | `signatures` | the name plus its required arguments, `find_symbol(name_path_pattern, relative_path)`; `()` when there are none | enough to build a call without reading a schema; sits between a bare name and a whole description | small answer; schemas still need `describe_commands` |
-| `brief` | the name plus the first line of the description, cut at 80 characters on a word boundary | names say nothing and a full description is too much | middle answer; the tail of the description is lost |
-| `full` | whole entries with descriptions; the default | the client needs descriptions to choose at all | largest answer; the catalog is what arrives |
+| `brief` | entries with the name, the first line of the description cut at 80 characters on a word boundary, and `annotations`; no `inputSchema` | names say nothing and a full description is too much | middle answer; the tail of the description is lost |
+| `full` | entries with descriptions, `annotations` and `inputSchema`; only an explicit `detail: "full"` adds the schema — omitting `detail` gives the compact entries without it | the client needs descriptions to choose at all, or schemas in the same call | largest answer; the catalog is what arrives |
 
 `namesOnly` is deprecated in favour of `detail: "names"`.
 
@@ -361,9 +550,10 @@ stay intact and a later call without it sees every command.
 
 `MCPRIG_LIST_DETAIL_MAX` puts a ceiling on the answer: when it names a level, the
 catalog is never more detailed than that level — an explicit `{"detail": "full"}`
-under a `brief` ceiling returns `brief`, while an explicit `names` stays `names`.
-An empty value keeps the default `full`; any other value fails the call with
-`Error: MCPRIG_LIST_DETAIL_MAX должен быть одним из: names, brief, signatures, full`.
+under a `brief` ceiling returns `brief` entries without `inputSchema`, while an
+explicit `names` stays `names`. An empty value keeps the default `full`; any
+other value fails the call with
+`MCPRIG_LIST_DETAIL_MAX должен быть одним из: names, brief, signatures, full`.
 The variable is read on every call, not cached.
 
 A key issued with a profile (see [configuration.md](configuration.md#profiles))
@@ -375,7 +565,9 @@ Servers are queried in parallel, eight at a time.
 
 `{"refresh": true}` (with `list_commands` and `describe_commands`) drops the
 cached tool list and asks the servers again — at most once every 5 s per caller
-and server. The caller is counted by the same identity the rate limit uses: the
+and server. `list_commands` resets the search catalog cache for any address
+(including a nested path); `describe_commands` resets it only for a non-nested
+server or set, because its nested path returns before that step. The caller is counted by the same identity the rate limit uses: the
 fingerprint of its key, or, on an open set, the client address — behind a proxy
 that address is shared, so the window is shared too. A refresh asked inside that
 window is held back, the answer comes from the cache and carries
@@ -392,14 +584,26 @@ visible on the next call without a refresh.
     "server": "echo",
     "name": "echo",
     "command": "echo",
-    "description": "Echo the given text back."
+    "description": "Echo the given text back.",
+    "annotations": {
+      "title": "Echo",
+      "readOnlyHint": true
+    }
   }
 ]
 ```
 
 `name` is the canonical field; `command` repeats it for clients written against
 the older shape. `description` is present when the server provides one.
-Pagination is followed until the server stops returning `nextCursor`; a server
+`annotations` carries the upstream MCP `ToolAnnotations` (`title`,
+`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`),
+secret-scrubbed, in every entry-shaped answer (`detail` omitted, `brief`,
+`full`) and is always present there as an object or `null` when the upstream
+sent none; it is an unverifiable hint, not a safety guarantee. `names` and
+`signatures` stay plain strings. Only explicit `detail: "full"` adds
+`inputSchema`, masked the same way; `describe_commands` remains the place for
+complete schemas. Pagination is followed until the server
+stops returning `nextCursor`; a server
 that still returns one after 20 pages is an error — `каталог сервера: больше
 20 страниц tools/list — каталог неполон` — instead of a silently truncated
 catalog that would be cached as complete.
@@ -410,12 +614,17 @@ the tool returns an error only when every requested server failed.
 ## describe_commands
 
 Input: `{"server": "echo", "command_names": ["echo", "nope"]}`. The answer has
-two forms, and `command_names` picks which one you get.
+two forms, and `command_names` picks which one you get. `server` is required:
+without it the call fails with `server обязателен` before any dial; unknown
+top-level keys are rejected (use `command_names`, not `command_name`).
 
 `server` also accepts a path inside a nested set:
 `{"server": "rig-b/lemonade", "command_names": ["lemonade_chat"]}` reaches
 lemonade's own schema without the inner `describe_commands`. Schemas from a
-nested set carry `server` with the full path; local schemas omit it.
+nested set carry `server` with the full path; local schemas omit it. In Code
+Mode (`execute`) `r` is the bare object `{commands, missing}` (not
+`r.structuredContent`); raw MCP carries the same JSON in `content[0].text`
+with no `structuredContent`.
 
 Named tools return full schemas:
 
@@ -429,17 +638,28 @@ Named tools return full schemas:
         "type": "object",
         "properties": {"text": {"type": "string"}},
         "required": ["text"]
-      }
+      },
+      "changed": true
     }
   ],
   "missing": ["nope"]
 }
 ```
 
-`missing` is always present in this form and lists names the server does not
-expose; they do not fail the call. `outputSchema` appears when the downstream
-tool declares one. With a nested path, `missing` also carries the names the
-inner `describe_commands` reported missing.
+`missing` is always present in this form and lists every requested name absent
+from the visible catalog — the server does not expose it, or policy or the
+profile hides it; an existing tool without a schema is not missing, it stays
+in `commands` with `inputSchema` omitted. The list follows request order and
+keeps duplicates and empty names as sent. When every name is missing the
+answer is `commands: []` with `missing: [...]`. With a nested path, `missing`
+also carries names the inner `describe_commands` could not describe, without
+duplicating them. `changed: true` marks a local entry whose raw descriptor hash
+differs from `tools.lock.json` (or an unreadable lock marks all local entries);
+the key is omitted when unchanged, and nested paths never set it.
+`outputSchema` appears when the downstream tool declares one; `annotations`
+carries the upstream `ToolAnnotations` when declared, scrubbed of secrets.
+`refresh: true` on a nested path does not reset the `search_tools` catalog
+cache, while a non-nested server or set does.
 
 Without `command_names`, or with an empty list, nothing is refused — you get the
 server's tool list instead, which is the next step for an agent that does not
@@ -449,17 +669,19 @@ know the names yet:
 {
   "server": "echo",
   "commands": [
-    {"server": "echo", "name": "echo", "command": "echo", "description": "Echo the given text back."}
+    {"server": "echo", "name": "echo", "command": "echo", "description": "Echo the given text back.", "annotations": null}
   ],
   "note": "схемы не запрошены: передайте command_names с именами из commands"
 }
 ```
 
 These entries carry `server`, `name`, `command` (same as `name`),
-`description` and, for a tool whose descriptor no longer matches the approved
-hash, `changed`. A server with more than 50 tools gets the first 50, and the
-`note` says so and points at `search_tools` or `command_names`. No schemas are
-read in this form, so it costs far less than describing the same tools.
+`description`, the `annotations` key (the scrubbed upstream object, or `null`
+when the upstream sent none) and, for a tool whose descriptor no longer
+matches the approved hash, `changed`. Schemas are not read in this form, so
+there is no `inputSchema`; it costs far less than describing the same tools.
+A server with more than 50 tools gets the first 50, and the `note` says so and
+points at `search_tools` or `command_names`.
 
 `maxBytes` works here too and, like `list_commands`, only when given: a batch of
 schemas over the cap goes to a file with the same truncation marker; a negative
@@ -481,25 +703,84 @@ Input:
 | --- | --- |
 | `server` | required |
 | `command_name` | one of `command_name` or its alias `command` (see below) |
-| `command` | alias for `command_name`; `list_commands` returns the name in the `command` field, so either key works. Sending both with different values is an error. The client sees the schema at session start, so after the update it must re-read `tools/list` (or start a new session) — otherwise the old `required: command_name` wins over `anyOf` |
-| `parameters` | optional object; `null` and an empty string mean `{}` |
-| `timeoutMs` | optional limit for this call in ms, 1000 to 600000; `0` or absent means the set's `requestTimeout`. Out of range is refused before anything runs: `Error: timeoutMs: допустимо от 1000 до 600000 мс` |
-| `maxBytes` | optional cap on the returned answer in bytes; default 32768, at most 1048576; `0` means the default. The catalog tools `list_commands` and `describe_commands` are the exception: they cut nothing unless `maxBytes` is given |
+| `command` | alias for `command_name`; `list_commands` returns the name in the `command` field, so either key works. Sending both with different values is an error. The input schema is flat (`type: "object"`, `required: ["server"]` only): `command_name` and `command` are optional in it and the runtime checks that one of them is given (or both are equal); a call without either is refused before the upstream runs with `укажите command_name (или command)`. `list_commands` has neither `required` nor `anyOf` (`server` or `servers` is checked at runtime), and `invoke_many.calls.items` is a flat object with `required: ["server"]` and no `envelope` or `maxBytes` field, so TypeScript clients type the meta-tool inputs instead of falling back to `unknown` |
+| `parameters` | optional plain JSON object; `null`, an empty string and an omitted field mean `{}`. A non-object on raw MCP (a number, array, non-JSON string or a JSON-encoded string of an object) is refused as `invalid_args` with `parameters: ожидался объект`; the `execute` harness may convert a JS string itself, but the proxy contract is an object |
+| `timeoutMs` | optional limit for this call in ms, 1000 to 600000; `0` or absent means the set's `requestTimeout`. It bounds the whole call, preparation included: server/path resolution (`resolveServer`, including reading the root's catalog or `list_servers` for `<set>/<server>` paths), catalog/quarantine descriptor reads (`tools/list`), nested `describe_commands`, preflight, rate limit and slot wait, not only the upstream `tools/call`. Out of range is refused before anything runs as `isError: true` with `timeoutMs: допустимо от 1000 до 600000 мс` |
+| `maxBytes` | optional cap on the returned answer's payload in bytes; default 32768, at most 1048576; `0` means the default, and a negative value or one above 1048576 is an error. For a result with `structuredContent` it bounds the compact JSON of the returned `structuredContent` (the same bytes `content[0].text` carries on a structured cut; a large text `Content` beside a fitting `structuredContent` does not bypass it — only that text is cut, and non-text `Content` goes to the raw fallback; see Descriptor quarantine below); for a text-only result it bounds the returned text including the marker. With mixed non-text blocks the cap is shared: `content[0]` and the kept blocks together stay within `maxBytes`. An answer within the cap comes back unchanged. The catalog tools `list_commands` and `describe_commands` are the exception: they cut nothing unless `maxBytes` is given |
+| `envelope` | optional boolean, `false` by default. With `true` the answer is a stable flat envelope object in `structuredContent` and the same compact JSON in `content[0].text` (see below). Any other JSON type (a string such as `"yes"`, a number, an object) is refused before the upstream runs as `isError: true` with a text naming the boolean type; extra top-level keys are still rejected, and `envelope` is on the allowed list. Both checks before the envelope is installed (extra top-level keys and a non-boolean `envelope`) return a bare `isError: true` result without the envelope; every refusal after them is wrapped. Non-text MCP blocks are kept after the JSON envelope text and counted in the optional `non_text_blocks` field |
+
+In Code Mode (`execute`) `r` is the unwrapped value, not a `CallToolResult`: without `envelope` it is the upstream result the harness unpacks (usually the upstream `structuredContent` object, or parsed JSON/text); with `envelope: true` a success returns the bare envelope object (`r.ok === true`, seven keys, plus `non_text_blocks` when non-text blocks were present), while any refusal wrapped in the envelope keeps `isError: true`, so `execute` throws an `Error` whose `e.message` is the JSON envelope (`ok: false`, eight keys, or nine with `non_text_blocks`). Only the pre-envelope refusals (`strictArgs` extra/mistyped keys and a non-boolean `envelope`) stay plain text in `e.message`. Protocol `_meta` is visible only on raw `result._meta`, not in `r`. A compact parser for both outcomes:
+
+```js
+function parseMcpCatch(e) {
+  const s = String((e && e.message) ?? e ?? "");
+  let p = null;
+  try { p = JSON.parse(s); } catch {}
+  if (p === null && s.startsWith("Error: ")) {
+    const t = s.slice(7).trim();
+    if (t.startsWith("{") || t.startsWith("[")) { try { p = JSON.parse(t); } catch {} }
+  }
+  if (Array.isArray(p)) return { ok: false, form: "batch", items: p, error: s };
+  if (p && typeof p === "object" && ("ok" in p || "error" in p)) {
+    return { ok: false, form: "envelope", error: String(p.error || p.text || s), data: p.data ?? null, raw: p };
+  }
+  return { ok: false, form: "text", error: s, data: undefined };
+}
+function unwrapMcpOk(r) {
+  if (typeof r === "string") {
+    try { return { ok: true, truncated: false, data: JSON.parse(r), text: r }; }
+    catch { return { ok: true, truncated: r.includes("[обрезано: "), data: null, text: r }; }
+  }
+  if (r && typeof r === "object" && !Array.isArray(r)) {
+    if (r.ok === false) return { ok: false, error: r.error || r.text || "unknown error", raw: r };
+    if (r.ok === true && typeof r.truncated === "boolean" && "command" in r) return { ok: true, truncated: r.truncated, data: r.data ?? null, raw: r };
+    if ("_mcprig_truncated" in r) return { ok: true, truncated: true, data: r, raw: r };
+    if (typeof r.result === "string" && Object.keys(r).length === 1) {
+      const t = r.result.trim();
+      if (t.startsWith("{") || t.startsWith("[")) {
+        try { return { ok: true, truncated: false, data: JSON.parse(t), text: r.result }; } catch {}
+      }
+      return { ok: true, truncated: false, data: null, text: r.result };
+    }
+  }
+  return { ok: true, truncated: false, data: r, raw: r };
+}
+```
+
+With `envelope: true` the answer is a stable flat envelope object — returned both as the whole `structuredContent` and as the same compact JSON in `content[0].text` (valid JSON equal to `structuredContent`, so clients that do not unwrap `structuredContent` read the envelope too):
+
+```json
+{"ok": true, "server": "echo", "command": "echo", "ms": 12, "text": "echo:{\"text\":\"hello\"}", "data": null, "truncated": false}
+```
+
+An `ok: true` envelope has exactly seven base keys: `ok`, `server`, `command`, `ms`, `text`, `data`, `truncated`, plus `non_text_blocks: N` only when the upstream returned non-text MCP blocks (images, audio, embedded resources); a failure keeps those keys and `non_text_blocks` if present, adds `error` (masked) and carries `ok: false`. `content[0]` is the JSON envelope text, and non-text blocks from the upstream are preserved after it in `content` in their original order, counted by `non_text_blocks` (so a lone image is not an empty success); without non-text blocks `content` remains one text block. `content[0].text` is the same compact JSON as `structuredContent`; `text`, `data` and `error` are masked with the secrets of the whole set, including another server's secret: `data` goes through structural masking by `redact.Structured` against the set's secret inventory and secret key names (the same mask as ordinary `structuredContent`, but against the whole set's secrets), with FastMCP's `result` unwrapped into `data` before masking, shape and non-string types preserved and `_mcprig_truncated` kept. JSON text and the FastMCP wrapper are decoded with `json.Number` (a trailing second JSON value rejects the text as data), so integers above 2^53 stay exact instead of being rounded through float64; a JSON number whose literal matches a secret in the inventory becomes the string `"***"` (keeping JSON valid), while non-secret numbers stay exact. `ms` is the real call time in milliseconds (`0` or more). MCP `isError` is preserved: an upstream or local failure stays `isError: true` while also carrying `ok: false` with `error` and `text` filled, and the original `_meta` is copied (for example `lazyMcpPolicy: "blocked"` or `"quarantine"` on a policy or quarantine refusal, `timeoutMs` on a timeout); in Code Mode `isError: true` throws, so use `try`/`catch` or `invoke_many`. Only the pre-envelope `strictArgs` checks — extra or mistyped top-level keys, a non-boolean `envelope` — stay bare `isError: true` results with plain error text and no `structuredContent`; internal failures that return no `CallToolResult` (`res == nil`, e.g. a `truncateResult` or spill-write failure) surface as an MCP protocol error instead of an `isError: true` result (no result and no envelope). Every refusal after those checks is wrapped: empty or conflicting `command_name`/`command`, empty `server`, out-of-range `maxBytes` or `timeoutMs`, unknown server, nested-path refusals, policy/profile/quarantine blocks, preflight refusals and an upstream `isError: true` answer. `envelope` is a top-level option of `invoke_command` only: it wraps a nested-path
+call made through `invoke_command` too (`server` is the requested address and
+`command` the tool name, and refusals come back in the same envelope with
+`ok: false`), but is never forwarded into inner calls or `invoke_many` entries
+(inside `calls` it rejects the whole batch as an unknown key). Without
+`envelope` the response shape is unchanged. With `envelope: true`, `maxBytes`
+bounds the inner upstream result before the envelope is built: the envelope
+itself is not cut, so the final envelope JSON may exceed `maxBytes` by wrapper
+fields and escaping (roughly 2x at a small cap).
+
+In the envelope `text` is always the answer's text `Content` (text blocks joined with `\n`), even when `structuredContent` is present, so a large log or a truncation marker is not lost. When `structuredContent` is present, `data` is that object (then masked by `redact.Structured` as above), except the FastMCP shape `{"result": "<string>"}` — exactly that one key holding one string, or the same shape beside the root `_mcprig_truncated` after a structural cut — is unwrapped one level when the string starts with `{` or `[` and parses as JSON: then `data` is the parsed inner JSON (for example serena's `r.result`); when the parsed inner value is an object the root `_mcprig_truncated` is copied into it, while a parsed array stays a clean array (no marker inside `data`), `truncated` is `true` from the root marker, and `envelope.text` is the compact JSON of the cut wrapper; otherwise `data` stays the `structuredContent` object. When `structuredContent` is absent, `data` is the answer's text parsed as JSON before masking, when that raw text is a JSON object or array (for example xerj or dap-mcp `debug_launch` returning JSON in a string, or a text-only `[1, 2, 3]`), otherwise `null` and the full text stays in `text`. The FastMCP `{"result": "..."}` unwrapping happens only here in `envelope.data`: without `envelope` the same `structuredContent` reaches the client as-is. `truncated` is `true` when the answer was cut by `maxBytes`: a structural cut of an ordinary object keeps `_mcprig_truncated` inside `data` (`truncated: true` repeats the fact), a cut FastMCP wrapper keeps it on the root and inside an unwrapped map `data`, a text cut leaves `[обрезано: ...]` in `text` with `data` `null` or unparsed, and `truncated` is also `true` when only the text `Content` was cut beside a small `structuredContent` that fits without `_mcprig_truncated` — then `data` stays that small `structuredContent` and `text` carries the marker; an uncut answer has `truncated: false`.
 
 ### Nested paths
 
 `server` also accepts `<set>/<server>` and deeper, up to four path segments.
 The call goes to the inner set's `invoke_command` with `command_name`
-unchanged and `parameters` bound to that child; `timeoutMs` and `maxBytes`
-keep their meaning. The outer set checks its permission layers before it
+unchanged and `parameters` bound to that child; `timeoutMs`, `maxBytes` and
+`envelope` keep their meaning. The outer set checks its permission layers before it
 connects to the nested set, then the inner set checks its own rules again. The
 descriptor lock is keyed by the full path, and the slot belongs to the root
 server's physical channel, so four virtual children cannot overload one
 process.
 
-The outer limit bounds the whole path: the inner set receives the remainder as
-its `timeoutMs`, and the smaller of the two limits wins. `_meta.timeoutMs` of
-the answer is the outer limit. A path call is **not** retried by the outer set
+The outer limit bounds the whole path, preparation included: the inner set
+receives the remainder of the caller's budget as its `timeoutMs` (rounded up,
+plus a small scheduling slack of up to 100 ms, capped by the maximum timeout of
+600000 ms), and the smaller of the two limits wins. `_meta.timeoutMs` of the answer is the outer
+limit. A path call is **not** retried by the outer set
 when the connection drops — the inner set may already have run the tool, and a
 repeat would double the side effect. The inner set's own retry applies only to a
 request that provably never reached its upstream (a failed dial or transport
@@ -507,24 +788,31 @@ write), never to a break after it was sent. A failure to reach the inner set
 names the full path:
 
 ```text
-Error: rig-b/lemonade/lemonade_chat: rig-b/invoke_command: …
+rig-b/lemonade/lemonade_chat: rig-b/invoke_command: …
 ```
 
 An inner refusal — policy, profile, quarantine, timeout — comes back as the
 inner set wrote it, as an ordinary `isError` result; the outer level does not
 rewrite its text. The rate-limit error and the counter use the full path:
-`лимит … для rig-b/lemonade/lemonade_chat`. The outer level asks the inner set
-for at most 1048576 bytes. When the answer carries the inner set's truncation
-marker — `_truncated` in an object or the last element of an array, either value
-starting with `ответ усечён: `, or the raw `[обрезано: …]` suffix — the outer
-level first fetches the full answer: the local file for a stdio set — only a
-direct regular `<16 hex>.txt` in one of two trusted roots, its own tool-out
-directory or the default state tool-out directory (`DefaultStateDir()/tool-out`;
-both must be real directories, not symlinks, owned by the current user with no
-group/other permissions), owned by `anonymous`, with a non-empty `?t=<token>`
-from the marker matching its `.owner` sidecar in constant time and at most
-16 MiB; a missing or wrong token, a symlink, a wrong owner or permissions, or a
-path outside those roots is refused — or
+`лимит … для rig-b/lemonade/lemonade_chat`. The outer level asks the inner set for at most 1048576 bytes. When the answer
+carries the inner set's truncation marker — the old form (`_truncated` in an
+object or the last element of an array starting with `ответ усечён: `, or the
+raw `[обрезано: …]` suffix) or the new structured one (`_mcprig_truncated`
+inside a map `StructuredContent`, with a non-empty string `ref` and
+non-negative integer `original_bytes`, `returned_items` and `total_items`) —
+the outer level first fetches the full answer from that `ref` (an
+`/tool-out/...` URL, or the local path with `?t=` for a stdio set). Structured
+restore triggers only from `StructuredContent`: `_mcprig_truncated` sitting in
+the JSON `content[0].text` of a text-only answer does not make it structured
+(it stays text); `local_path` is never read by restore — only `ref` is
+followed. The local file for a stdio set — only a direct regular
+`<16 hex>.txt` in one of two trusted roots, its own tool-out directory or the
+default state tool-out directory (`DefaultStateDir()/tool-out`; both must be
+real directories, not symlinks, owned by the current user with no group/other
+permissions), owned by `anonymous`, with a non-empty `?t=<token>` from the
+marker matching its `.owner` sidecar in constant time and at most 16 MiB; a
+missing or wrong token, a symlink, a wrong owner or permissions, or a path
+outside those roots is refused — or
 `GET /tool-out/<name>?t=<token>` at the nested HTTP set's configured address
 with the server's headers (the marker's query carries the per-dump token). The
 marker may be absolute or the older relative `/tool-out/…`, and its path may
@@ -532,12 +820,41 @@ carry the set id (`/tool-out/<set>/<name>`) or the legacy `/tool-out/<name>`:
 the dump is the last segment, sixteen hex characters. Its host is not trusted,
 the request always goes to the configured address. A cross-host
 redirect and an `https` → `http` downgrade are refused, and the read is capped
-at 16 MiB with a 30 s timeout inside the call's own deadline. It then applies the caller's
-`maxBytes` once, writes its own dump on its own host and names it in the marker. If the full answer cannot be
-fetched, the call still succeeds and the marker gains
-`полный ответ внутреннего набора недоступен: <причина>`. Only the configured
-`headers` are sent — on the original request only, not replayed on redirect
-hops — so a nested HTTP set whose `/tool-out` needs an OAuth token
+at 16 MiB with a 30 s timeout inside the call's own deadline. After a
+successful restore the caller gets the full answer: for a structured inner
+answer, `StructuredContent` is the full decoded object, `content[0].text` is
+its same compact JSON, `isError` and `_meta` are kept, and the inner
+`_mcprig_truncated` is gone; a restored text-only answer (old marker or
+text-fallback dump) stays text with `StructuredContent` nil, except that a text-fallback dump whose
+metadata kind is `call_tool_result_v1` (the `.raw` sidecar or
+`X-Mcprig-Dump-Kind` header) is restored as the typed `CallToolResult` even
+when the intermediate wire had no non-text blocks (the attachment may live only
+in the inner dump — for example a small `structuredContent` beside an
+attachment over the inner limit: the inner cut is text, the outer restore
+returns typed `StructuredContent` + attachment, and the outer dump has its own
+kind sidecar); ordinary JSON text without that metadata stays text, including
+JSON carrying any old marker. Already delivered non-text blocks are preserved on every
+restore and annotation path, and an attachment restored from such a dump keeps
+its typed block rather than becoming JSON inside text: when a mixed structural
+cut or text fallback cannot fetch the inner dump,
+only the text marker is replaced — the inner `ref`/`?t=` token is removed and
+the annotation note added — while the attachment blocks stay for the outer
+scrub and size limit, and an accessible dump restores the attachment with the
+structure. The outer `truncateResult` then cuts
+the restored answer once with its own `maxBytes`, writes its own dump and kind
+sidecar (`.raw` / `X-Mcprig-Dump-Kind`) on its own host and names it in the
+marker — the final answer carries only the outer
+`_mcprig_truncated`, whose `ref` and `local_path` point at the outer dump. If
+the full answer cannot be fetched or is invalid, the call still succeeds and
+the answer is not replaced by a different type: a map `StructuredContent` with
+`_mcprig_truncated` gains `note` —
+`полный ответ внутреннего набора недоступен: <причина>` — inside that object
+and `content[0].text` is re-serialized as its compact JSON (a non-map
+`StructuredContent` is never wrapped into a map); a text-only answer keeps its
+previous behaviour (old marker or raw suffix gains the note), and already
+delivered non-text blocks stay beside the new text. Only
+the configured `headers` are sent — on the original request only, not replayed
+on redirect hops — so a nested HTTP set whose `/tool-out` needs an OAuth token
 cannot be restored — it degrades with that note too, as does a nested stdio set
 when the outer data directory and the default state tool-out do not offer the
 dump (for example, under other separate `MCPRIG_DATA_DIR` roots).
@@ -546,14 +863,28 @@ Downstream arguments go **inside** `parameters`. Any other top-level key is an
 error, so a call cannot silently run with empty arguments:
 
 ```text
-Error: лишние ключи: path — допустимые: server, command_name, command, parameters, maxBytes, timeoutMs; аргументы инструмента кладутся в parameters
+лишние ключи: path — допустимые: server, command_name, command, parameters, maxBytes, timeoutMs, envelope; аргументы инструмента кладутся в parameters
 ```
 
 A wrong JSON type is named by key and kind, without Go types:
-`Error: ключ server: ожидался тип «строка», получен тип «число»`. The
+`ключ server: ожидался тип «строка», получен тип «число»`. The
 `аргументы:` prefix appears only when the type error is not tied to a named
 key — an unknown or mis-shaped top-level field, e.g.
-`Error: аргументы: ожидался тип «объект», получен тип «строка»`.
+`аргументы: ожидался тип «объект», получен тип «строка»`.
+
+### Unknown names and hints
+
+An unknown server name is refused with the set's server list — all of them up to
+20, or above that the first 20 and `… (показаны первые 20 из N)` — up to three
+closest names from the set's servers as `; возможно, вы имели в виду: name`
+(server names unquoted), and a `list_commands {"server": "…"}` example. A child
+missing inside a nested set lists that set's servers without name suggestions.
+An unknown tool name of a local server passed to `invoke_command` or
+`invoke_many` suggests up to three close names from the cached catalog only —
+no dial, and an empty cache gives none. Those tool names are quoted as Go
+strings (`strconv.Quote`, so quotes and newlines are escaped) and scrubbed of
+the set's secrets (`***`). Nested tool names, a quarantine check of a nested
+descriptor, and an unknown child path of a nested set offer no suggestions.
 
 ### Preflight
 
@@ -563,20 +894,128 @@ call: the agent repeats it with the placeholders filled instead of reading the
 schema again.
 
 ```text
-Error: параметры неполные: у context7/resolve-library-id нет обязательных query, libraryName. Вызов: {"command_name":"resolve-library-id","parameters":{"libraryName":"<libraryName>","query":"<query>"},"server":"context7"}
+параметры неполные: у context7/resolve-library-id нет обязательных query, libraryName. Вызов: {"command_name":"resolve-library-id","parameters":{"libraryName":"<libraryName>","query":"<query>"},"server":"context7"}
 ```
 
 The refusal names every missing field at once and prints the finished call with
 a `<field>` placeholder for each of them, so one round trip replaces a schema
 read plus another call.
 
+A call whose top-level argument has the wrong JSON type for a plain schema
+property is refused before dialing as well, with a hint when a `string` arrives
+as an array or object:
+
+```text
+неверный тип параметров: у serena/find_symbol параметр "breakpoints" ожидался string, получен массив — передайте JSON-строкой (например, через JSON.stringify(...)), а не массивом/объектом. Вызов: {...}
+```
+
+Each top-level non-`null` argument is checked when its property declares one
+plain `type` — `string`, `boolean`, `array`, `object`, `number` or `integer`.
+`integer` rejects a fraction (`1.5` is reported as `число с дробной частью`),
+`number` takes any number. A property with `anyOf`, `oneOf`, `allOf`, `enum`,
+`const` or `$ref`, a type list (`"type": [...]`) or no known type is skipped, and nested
+fields are not checked. A `null` in an optional field is not a type error; a
+required field sent as JSON `null` counts as missing unless its property accepts
+null — explicit `const: null`, `nullable: true`, type `"null"`, a type list with
+`"null"`, an `enum` that contains JSON `null` (the string `"null"` does not make
+JSON `null` valid), or an `anyOf` / `oneOf` branch that accepts null
+(recursively). A required `const: null` property with `{"field": null}` is
+present, while another value is refused as `параметр "<name>" ожидался null
+(const:null), получен <kind>`. Several
+type errors are joined with `; `, and missing fields plus type errors share one
+refusal, joined the same way before `. Вызов:`.
+
+The suggested call keeps keys declared in the schema's `properties` or
+`required` (with the values sent), replaces a value that failed the type check
+with a `<field>` placeholder instead of repeating the wrong value, and adds
+`<field>` placeholders for missing required fields; numbers are decoded as
+`json.Number` (also rejecting trailing JSON), so the example keeps integers above
+2^53 exact; in a schema without
+`properties`, sent `required` keys stay in the example and are not unknown.
+Keys sent outside `properties` and `required` stay out of the example and are
+listed after it, sorted:
+
+```text
+неизвестные для этой схемы ключи (не в properties): filePath, name_path, symbol, task
+```
+
+The line ends with `. additionalProperties: false — апстрим их отклонит` when
+the schema forbids extras, `. схема их не объявляет, но в апстрим они уйдут как
+есть (additionalProperties: true)` when it allows them, and `. схема их не
+объявляет, но в апстрим они уйдут как есть` when the keyword is absent. Known
+key names are compared against `properties`, `required` and top-level
+`patternProperties`. With `additionalProperties: false`, a sent key matching a
+top-level `patternProperties` pattern passes and stays in the suggested call
+(not listed as unknown); only the key name is matched
+against those patterns (the value is not validated against the pattern schema,
+required keys inside a pattern are not synthesized and nested objects are not
+checked), and a malformed `patternProperties` (not an object or an invalid
+regular expression) disables the unknown-key refusal instead of producing a
+false rejection.
+
+Unknown keys alone are refused locally when the schema sets
+`additionalProperties: false`, even with no missing or wrong-typed field; an
+empty `properties` or none still refuses any sent key, and a call with `{}`
+passes when `required` is empty. The reason precedes the example, so the
+refusal never starts with `. Вызов:`; the typo-checked example keeps only
+declared keys:
+
+```text
+неизвестные параметры (схема запрещает additionalProperties). Вызов: {"command_name":"typed","parameters":{"file":"a.go"},"server":"alpha"}
+неизвестные для этой схемы ключи (не в properties): bogus. additionalProperties: false — апстрим их отклонит
+```
+
+In an open schema (`additionalProperties` absent or `true`) a key outside
+`properties` and `required` is refused when its lowercase form with `_` and `-`
+removed equals exactly one declared `properties` key while the sent key differs
+from it — a case, `_` or `-` typo such as `project_path` or `ProjectPath` for
+`projectPath`. The example gets a `<name>` placeholder for the declared
+property, never the value sent under the wrong key, and a hint line names both
+keys:
+
+```text
+неизвестные параметры: опечатка в имени объявленного свойства. Вызов: {"command_name":"typed","parameters":{"file":"f","projectPath":"<projectPath>"},"server":"alpha"}
+неизвестный параметр "project_path": возможно, имелся в виду "projectPath" (отличается только регистром или знаками _/-)
+```
+
+Two declared properties matching the same normalized name are ambiguous and are
+not refused, a schema without `properties` is not normalized at all, and a name
+holding a non-ASCII rune is skipped by the typo check (Unicode case folding
+would turn U+212A KELVIN SIGN into `k`).
+Unrelated extra keys of an open schema (for example `configPath` beside
+`config`, `filePath` beside `file`, or any `bogusParam`) still pass through to
+the downstream unchanged. The unknown-keys line is still appended after those
+refusals and after a refusal for a missing required field or a wrong type, with
+the schema's own `additionalProperties` verdict — unless the schema has
+top-level `anyOf`, `oneOf` or `allOf` (see below).
+
 Only a plain top-level `required` list is read. A schema with `anyOf`, `oneOf`
-or `allOf` on top is not checked — a flat required list says nothing there, and
-a wrong refusal costs more than a downstream error. Neither is a call whose
-tool is unknown to the cache (the catalog was not read yet), and a `null`
-argument counts as missing. So preflight saves a call only when the tool is
-already cached and its schema is a plain object with `required`; otherwise the
-call goes through and the downstream decides.
+or `allOf` on top skips the flat `required` list as well as the unknown-key
+check (including `additionalProperties: false`) and the typo check: a branch
+may declare a sent key or carry its own required list, and a wrong refusal
+costs more than a downstream error. A wrong-typed top-level `properties` value
+is still checked under alternatives. Preflight runs on
+`invoke_command` from the cached `inputSchema` without invoking the tool: a
+refused call never invokes the upstream tool or sends its arguments, and the
+check itself makes no tool call. When descriptor quarantine is on and the
+catalog cache is empty, `toolForCall` may read `tools/list` before preflight (a
+catalog read that may dial first, not a tool call); without quarantine, an
+empty cache leaves no schema and the checks are skipped. So preflight refuses a
+call only when the schema is available and the call breaks these plain
+top-level rules: a missing `required` field, a wrong simple type, an unknown
+key under `additionalProperties: false`, or a case/`_`/`-` typo of one declared
+property — the flat `required`, unknown-key and typo checks being skipped when
+`anyOf`, `oneOf` or `allOf` is on top; otherwise the call goes through and the
+downstream decides. `invoke_many` entries and nested paths run the same
+preflight as `invoke_command` — missing required fields, top-level simple
+types, the suggested call, unknown keys under `additionalProperties: false` and
+case/`_`/`-` typos. An
+`invoke_many` entry that fails it gets `ok: false` with a masked `error` while
+the other calls proceed; if every entry failed, the batch itself carries
+`isError: true`. Refusal text itself is scrubbed with the server's secrets
+(the whole set's secrets for an `invoke_many` entry and for a nested-path
+error), so a required field name or server name that matches a secret from
+`env`/`headers` becomes `***`.
 
 The downstream result is returned as-is: `content`, `structuredContent` and
 `isError` are preserved. A call is repeated only when the request provably never
@@ -590,14 +1029,35 @@ so the next call reconnects. A net timeout is not repeated either. If the tool
 returned `isError`, there is no retry. `list_commands` and `describe_commands`
 are never repeated: they have their own timeouts.
 `requestTimeout`, when set, bounds one call unless the call brings its own
-`timeoutMs`, which wins. A call that ran reports `_meta.timeoutMs` — the limit it
+`timeoutMs`, which wins. That limit — `timeoutMs`, `requestTimeout` or the limit
+reported as `_meta.timeoutMs` — bounds the whole `invoke_command` call,
+preparation included: server/path resolution (`resolveServer`, including reading
+the root's catalog or `list_servers` for `<set>/<server>` paths), catalog or
+quarantine descriptor reads (`tools/list`), a nested `describe_commands`,
+preflight, the rate limit and the slot wait, not only the upstream `tools/call`;
+argument parsing and the early validation of `server`, `command_name`,
+`maxBytes` and `timeoutMs` run before the budget starts. If the budget runs out
+during preparation, the error keeps the timeout format below with the limit
+named (in `envelope: true` an ordinary `ok: false` envelope) and no target
+`tools/call` is sent (a call does not start after its deadline expires); a slot
+wait that runs out still names the queue. Only the call's own deadline decides
+a timeout: a foreign `DeadlineExceeded` (for example the 30 s connect timeout
+while the call has no deadline) keeps its original refusal text instead of
+`таймаут вызова 0 мс`. If the call already reached the upstream and ends on its
+deadline, the shared session is dropped by the usual timeout policy even when
+preparation consumed most of the budget. A client cancel (`context.Canceled`)
+before the call starts is not recorded as a tool refusal and the call is not
+retried.
+A call that ran reports `_meta.timeoutMs` — the limit it
 actually ran under, `requestTimeout` included — so a client compares its own
-budget against the real one; the key is absent only when no limit applies, and a
-refusal before the call starts carries no `_meta` at all. A call that does not
-answer in time fails with the deadline named:
+budget against the real one; the key is absent only when no limit applies.
+A refusal before the call starts carries no `_meta`, except a `timeout` or
+`slot_timeout` refusal (budget expiry during preparation or slot wait), which
+carries `_meta.timeoutMs` when a limit applies. `timeoutMs`, `requestTimeout` and a sandbox's `timeoutSec` (the smallest limit wins) become the call's context deadline passed to the downstream: on expiry the SDK sends the downstream `notifications/cancelled` and stops waiting. When the call's deadline expires the proxy drops the server session, so the next call opens a new one; a stdio server has one session per server and closing it shuts down its process group (up to ~3 s of grace, then `SIGTERM` for up to 1 s, then `SIGKILL` in the background), so the next call starts a fresh process instead of waiting on the hung one. That session is shared by up to four parallel calls of the server, so resetting it on expiry closes it for all of them and interrupts the parallel calls too (they see a disconnect or reconnect); avoid a too-small `timeoutMs` for long parallel work. A sandbox `timeoutSec` (`CallTimeout`) expiry drops the same shared session and fails with `таймаут <N>s (песочница)`. A client disconnect over HTTP/SSE to mcprig does not by itself cancel an already started downstream call; its own deadline still applies. A call — or its preparation — that does not finish in time fails with the deadline named:
 
 ```text
-Error: таймаут вызова 120000 мс: serena/find_symbol не ответил: context deadline exceeded
+таймаут вызова 120000 мс: serena/find_symbol не ответил: context deadline exceeded
+таймаут вызова 200 мс: serena/find_symbol не ответил: context deadline exceeded
 ```
 
 A downstream server takes at most four calls at a time, and a single
@@ -607,7 +1067,7 @@ limit — its `timeoutMs`, or the set's `requestTimeout`. When the limit runs ou
 while the call is still queued, the answer names the queue, not the upstream:
 
 ```text
-Error: нет свободного слота для serena/find_symbol: context deadline exceeded
+нет свободного слота для serena/find_symbol: context deadline exceeded
 ```
 
 The call is not sent in that case, and the cause in the text says so. When
@@ -619,18 +1079,19 @@ call itself, once started, has no limit.
 
 A set may carry `rateLimit` (see
 [configuration.md](configuration.md#ratelimit)). A call over the limit is
-refused as an ordinary tool error — `isError: true`, text starting `Error: ` —
+refused as an ordinary tool error — `isError: true` with the plain error text —
 and the MCP call itself stays up:
 
 ```text
-Error: лимит 60 вызовов в минуту для serena/find_symbol, повторите через 980 мс
+лимит 60 вызовов в минуту для serena/find_symbol, повторите через 980 мс
 ```
 
 The delay comes from the same token bucket that refused the call. Each inner
 call of `invoke_many` is counted on its own and carries the same refusal in its
 `error` field, so one refused entry never hides the others. The check runs before
 the set opens a downstream session: a refused call never reaches a server, and a
-refusal is counted in `/stats` as `throttled`, not as a tool call.
+refusal is counted in `/stats` as `throttled` and recorded as a failed local call
+(see [Counters](#counters)).
 
 ### Profiles
 
@@ -664,7 +1125,7 @@ implementation — is quarantined: the call is refused before anything reaches
 the downstream, with `isError: true` and `_meta.lazyMcpPolicy: "quarantine"`:
 
 ```text
-🚫 Инструмент изменился: serena/find_symbol (одобрен 6f1c2b0e9a4d, сейчас 9b7a10c3f25e); одобрите: mcprig approve --set main serena/find_symbol
+🚫 Инструмент изменился и заблокирован карантином: serena/find_symbol (одобрен 6f1c2b0e9a4d, сейчас 9b7a10c3f25e). Требуется одобрение оператором в панели управления или владельцем хоста — агенту не следует одобрять схему самостоятельно через shell.
 ```
 
 The hash is sha256 over the canonical record as `json.Marshal` writes it, not
@@ -693,7 +1154,7 @@ just before the first call, `annotations` included. The first sighting is
 auto-approved; a change refuses the call and names the path:
 
 ```text
-🚫 Инструмент изменился: rig-b/lemonade/lemonade_chat (одобрен 6f1c2b0e9a4d, сейчас 9b7a10c3f25e); одобрите: mcprig approve --set main rig-b/lemonade/lemonade_chat
+🚫 Инструмент изменился и заблокирован карантином: rig-b/lemonade/lemonade_chat (одобрен 6f1c2b0e9a4d, сейчас 9b7a10c3f25e). Требуется одобрение оператором в панели управления или владельцем хоста — агенту не следует одобрять схему самостоятельно через shell.
 ```
 
 The outer level is the only lock when the nested set runs over stdio:
@@ -703,12 +1164,15 @@ keeps and checks its own lock; the outer check still runs first. A nested
 `list_commands` row does not carry `changed`: the outer level has no descriptor
 of that tool until the first call.
 
-`list_commands` shows a quarantined tool rather than hiding it, marked
-`"changed": true`. `permissions` and profiles are checked first, so their
-message wins when both apply.
+`list_commands`, `search_tools` and `describe_commands` (`command_names` form)
+show a quarantined tool rather than hiding it, marked `"changed": true` for a
+local server (nested paths carry no `changed`); an unreadable lock marks every
+top-level tool `changed: true`. `permissions` and profiles are checked first,
+so their message wins when both apply.
 
 The second approval is a person's: from the panel (`Tools` button on the server
-row) or from the CLI:
+row) or from the CLI (the MCP refusal itself names no shell command; the panel
+and CLI keep showing it):
 
 ```bash
 mcprig approve --set main serena/find_symbol   # one tool
@@ -731,60 +1195,214 @@ leaves the file untouched and refuses every call while the record is unknown, an
 — until the file is repaired or removed. A missing file is still a normal start:
 the first descriptor seen is approved, and the set logs a warning that the record
 is gone and trust was reset to first sightings, so a deleted lock is not a silent
-switch. Every server of a set that keeps this
-record carries `approval: "quarantine"` in `list_servers`, so the mode is visible
-before the first refusal.
+switch. A set that keeps this record reports `approval_mode: "quarantine"` at
+the top level of `list_servers`, so the mode is visible before the first
+refusal (and is not repeated on every server row).
 
-An answer longer than `maxBytes` is cut, and the full one goes to a file. A JSON
-answer is cut **structurally**, so it stays one valid JSON document: the longest
-string values are shortened first (a value of 32 bytes or less is kept as it is),
-then whole records go — an array is halved from the tail, an object loses the
-largest half of its entries by serialized size — and the values that remain are
-untouched. The cut is recorded inside the document — an object gains the
-`_truncated` key, an array gains one last string element:
+Lock waits for `tools.lock.json` and `skills.lock.json` are bounded by the
+smaller of the call/request deadline and 10 s: an expired wait refuses the call
+or approval instead of hanging, the skills lock wait does not hold the
+in-process mutex, and an aborted quarantine check never returns a silent
+success.
+
+An answer within `maxBytes` is returned untouched — no file, no marker — and
+may keep its original pretty `content`. The cap measures the payload the call
+returns, not the whole JSON-RPC envelope on the wire: for a result with
+`structuredContent` it bounds the compact JSON of the returned
+`structuredContent` (over MCP both `content` and `structuredContent` travel;
+Hermes collapses that dual emit to the object, and OpenChamber Code Mode hands
+`structuredContent` as an object); for a text-only result it bounds the
+returned text (items joined by a newline) including the marker. A large
+`Content` beside a fitting `structuredContent` never bypasses the cap: text-only
+`Content` is cut while the structure stays intact, and non-text `Content` goes to
+the raw fallback. A `structuredContent` answer is cut by one of three
+deterministic branches:
+
+- **The compact `structuredContent` and `Content` both fit.** The result is
+  returned untouched.
+- **The compact `structuredContent` fits, `Content` does not.** Only the text
+  is cut. Text-only `Content` becomes one `TextContent` with a UTF-8/word
+  boundary head and the `[обрезано: …]` marker; the full original text is
+  written to a text spill file, and `StructuredContent` stays the original
+  object untouched — no `_mcprig_truncated` is added. When `Content` carries
+  non-text items (image, resource and so on), the raw fallback runs instead:
+  the spill file holds the full JSON envelope (`content` and
+  `structuredContent`), and the reply is text-only head plus marker with
+  `StructuredContent` nil.
+- **The compact `structuredContent` exceeds `maxBytes`.** Its full compact JSON
+  is written to the spill file first. A FastMCP wrapper `{"result": "<string>"}`
+  — exactly that one key whose trimmed string starts with `{` or `[` and parses
+  as JSON — is cut structurally first, keeping the wrapper shape (below); if
+  even its empty skeleton with the header does not fit a tiny `maxBytes`, it
+  falls back to text like any other root that does not fit. Otherwise, if the root is a JSON object and the
+  skeleton — every original top-level key, every array emptied, plus the
+  `_mcprig_truncated` header — fits `maxBytes`, the answer stays structured
+  and is cut structurally (below). Otherwise — the skeleton does not fit
+  (large strings or dictionaries without arrays) or the root is not an object
+  (an array, scalar, string) — the answer falls back to text: one
+  `TextContent` holding a valid UTF-8/word head of the compact JSON plus the
+  `[обрезано: …]` marker, with `StructuredContent` nil; the spill file holds
+  the full compact JSON. The root is never disguised by an invented wrapper
+  object, and cut JSON text is never passed off as valid JSON. When a result to
+  be cut this way also carries non-text MCP blocks (image, resource and so on),
+  those blocks share one `maxBytes` budget with `content[0]`: their encoded size
+  is reserved first, `content[0]` is cut to the remaining budget (`maxBytes`
+  minus the encoded blocks), and the blocks stay on the wire after the JSON
+  `content[0]` only when `content[0]` plus the encoded blocks fits `maxBytes`
+  (and are counted by `non_text_blocks` in an envelope). A block that does not
+  fit — or whose reservation leaves too little budget for a structural skeleton
+  or a minimal cut marker — is omitted from the wire and remains intact only in
+  the full raw dump. When the root is a JSON object and its structural skeleton
+  fits the full `maxBytes` but not the attachment-reserved budget, the cut is
+  retried structurally at the full `maxBytes` without attachments, preserving
+  the `StructuredContent` shape; text fallback is used only when the structure
+  cannot fit the full `maxBytes` or the root is not a JSON object. The spill
+  file holds the full raw `mcp.CallToolResult` JSON (`content` and
+  `structuredContent`, attachments included) as a plain result with no marker
+  field, while `original_bytes` remains the compact `structuredContent` size,
+  not the raw dump size. Dump type is service metadata separate from the body:
+  both full raw dump paths — the mixed-result spill and the raw fallback for a
+  small or unsupported `structuredContent` beside non-text `Content` over the
+  limit — write a sidecar file `<name>.raw` (`0600`) containing
+  `call_tool_result_v1`; a text spill has no `.raw`. Nested local restore reads
+  the kind from that sidecar under the trusted tool-out root, and HTTP
+  `/tool-out/<name>` serves it as `X-Mcprig-Dump-Kind: call_tool_result_v1`;
+  restore requires that metadata and never trusts user JSON (ordinary JSON text
+  carrying any marker plus `content`/`structuredContent` stays text and cannot
+  spoof a typed result). The shared budget applies to a plain structural cut, a
+  FastMCP wrapper and a mixed text-fallback cut. The raw fallback does not set
+  `_meta["mcprig/tool-out"]`; an ordinary text spill does (`local_path`); a
+  text-fallback dump restored with kind metadata becomes the typed result with
+  `StructuredContent` and attachments. Cleanup and sweep remove `.raw` with the
+  dump and sweep orphan `.raw` files; `Usage` ignores `.raw`.
+
+A structurally cut answer (`structuredContent` present) stays one valid JSON
+document. Only array lengths are shortened: each over-long
+array keeps the longest prefix that fits the budget, in its original order —
+nested arrays such as `data.list` too — picking the largest number of whole
+elements that fits. Map keys are never removed, and values inside the kept
+elements are never changed: UUIDs, hashes, URLs, paths and any other string stay
+bit-for-bit as they came; strings are never shortened. The cut
+is recorded in the same object under `_mcprig_truncated`:
 
 ```json
-{"results": ["…"], "_truncated": "ответ усечён: 149873 байт, полный ответ — /tmp/mcprig-data/tool-out/1f3c9a2b7d4e5f60.txt"}
+{"data": {"list": [{"code": "6f1c2b0e-9a4d-4c1e-8b2f-1d3f5a7e9c2d"}]}, "_mcprig_truncated": {"original_bytes": 298714, "returned_items": 1, "total_items": 70, "ref": "http://192.0.2.10:9220/tool-out/main/1f3c9a2b7d4e5f60?t=3c7e9a1b5d2f4e6a8c0b1d3f5a7e9c2d", "local_path": "/home/user/.local/state/mcprig/sets/main/tool-out/1f3c9a2b7d4e5f60.txt"}}
 ```
 
-A structural cut needs something it may remove: a string above the 32-byte
-floor, or a record in an object or array. When every string is short, records go
-whole and the remaining values stay exactly as they came, so an answer of short
-strings and identifiers is still cut honestly. An empty container keeps the
-marker and stays valid JSON. Valid JSON is promised for an object or array up to
-8 MiB as long as the cap leaves room for the marker.
+`StructuredContent` is the shortened object with the same top-level keys as the
+original plus `_mcprig_truncated`: `original_bytes` (size of the original compact
+JSON), `returned_items` (total number of elements across all arrays of the
+returned tree), `total_items` (the same count for the original), `ref` (the
+`/tool-out/...` URL for an HTTP set, or the local path plus `?t=<dump token>`
+for stdio or a set without a URL; empty when a remote client has neither) and
+`local_path` — the absolute spill-file path
+without the query, present only for a local client; a remote client gets no such
+field. `content[0]` is one `TextContent` carrying the compact `json.Marshal`
+of that same shortened `StructuredContent` — valid JSON identical to it, so
+Hermes and Code Mode see one truth — and non-text blocks from a mixed result
+follow it only within the shared `maxBytes` budget (above). `isError` and `_meta` of the original result
+are kept, and the original result is not mutated. The root key
+`_mcprig_truncated` is reserved for this metadata: an upstream value under the
+same key at the root is overwritten, while same-named keys nested inside the
+data are kept and counted. Only a nested restore that could not fetch the inner
+dump adds an optional `note` inside `_mcprig_truncated` (`полный ответ
+внутреннего набора недоступен: <причина>`) and removes the inner `local_path`
+and `ref` from that marker (they are useless and must not leak the inner host's
+path or `?t=` token); an ordinary cut never carries a `note`.
 
-An answer that is not one JSON document, is a bare scalar, is larger than
-8 MiB, or is still over the cap once its records are gone and the marker cannot
-fit, is cut raw at a UTF-8 boundary and ends with a marker naming the kept and
-full sizes and the file. The raw cut obeys `maxBytes` including the marker (and
-the extra `structuredContent` line, if present): the kept head is shortened so
-that head plus marker fits the cap; only when the marker itself is longer than
-a tiny cap is the head cut at `maxBytes` with the full marker kept.
+A cut FastMCP wrapper keeps its two-key shape:
+`{"result": "<shrunk JSON>", "_mcprig_truncated": {…}}` in `StructuredContent`.
+`result` stays a string holding valid compact JSON: for an inner array the
+longest prefix of whole elements that fits `maxBytes` is kept in original
+order; for an inner object its arrays shrink to fitting prefixes while scalar
+keys stay. Element values are never changed or shortened, and the marker sits
+only on the outer root, never inside the `result` string. `original_bytes` is
+the compact size of the full original wrapper (the spill file holds it
+verbatim); `returned_items` and `total_items` count all array elements of the
+returned and original inner trees by the same rule as above (for a single
+array, the kept and original element counts). A single element that does not
+fit at all (for example one giant string) is never cut: `result` becomes `"[]"`
+with `returned_items: 0` and the full element stays in the spill. `content[0].text`
+is the compact `json.Marshal` of that `StructuredContent`, within `maxBytes`.
+A wrapper whose `result` string is not JSON, has other keys beside `result`,
+or is not a string takes the general branch above; an inner object with no
+arrays whose skeleton still exceeds `maxBytes` (for example long scalar
+strings) falls back to the text branch too. With `envelope: true` such a
+cut wrapper is unwrapped again in `envelope.data` (above).
 
-```text
-…обрезанный текст
-[обрезано: 32672 из 149873 байт, полный ответ — /tmp/mcprig-data/tool-out/1f3c9a2b7d4e5f60.txt]
-```
+A text-only answer (`structuredContent` absent) keeps its type: no
+`structuredContent` is invented. The text is cut on a UTF-8 rune boundary,
+preferring not to cut inside a word, and ends with an explicit marker
+`\n[обрезано: <X> из <Y> байт, полный ответ — <ref>]`, where X is the byte length
+of the returned head and Y that of the full original text; the marker counts
+toward `maxBytes`, so the returned text is at most `maxBytes` whenever the marker
+itself fits, and at a tiny cap only the marker is returned (still valid UTF-8
+and it may exceed the cap — an honest marker beats a silent fragment). The
+same rule applies to a structured answer that fell back to text; there Y is
+the byte length of the full compact JSON. A local client of a set with a URL
+gets the file path as well:
+`\n[обрезано: <X> из <Y> байт, локальный файл — <path>, полный ответ — <URL>]`.
+For stdio or a set without a URL the marker ends with the local path and token:
+`\n[обрезано: <X> из <Y> байт, полный ответ — <path>?t=<token>]`. A remote HTTP
+client sees only the URL, never the local path; a remote client of an open set
+that has no URL reads `полный ответ недоступен удалённому клиенту`. Non-text
+`Content` (image, resource and so on) without `structuredContent` still takes
+the raw fallback, a JSON envelope in the file and a `[обрезано: ...]` marker. A
+cut JSON text is never passed off as valid JSON: a fitting structure keeps
+`structuredContent`, and a fallback answer is plain text with the marker and
+`StructuredContent` nil.
 
-An answer that carried `structuredContent` is serialized as one JSON envelope and
-cut structurally like any other JSON, so the caller receives valid JSON text, not
-a structure; in the raw fallback one more line follows the marker —
-`[structuredContent больше maxBytes: полный ответ в файле]`.
+A text cut built through the spilled full text (a text-only answer, text-only
+`Content` cut beside a fitting `structuredContent`, or a structured answer
+that fell back to text) also carries a machine-readable pointer in the MCP
+`_meta` of the returned result under the key `"mcprig/tool-out"`: an object
+with `original_bytes` (the full original text or compact JSON in bytes),
+`kept_bytes` (the returned head in bytes), `local_path` (only when a local
+client is shown the path) and `ref` (when a reachable reference exists). The
+marker text above stays for clients that do not read `_meta`; prefer
+`_meta["mcprig/tool-out"].local_path` or `.ref` for extraction. The pointer is
+added to the cut result alone (the original result's `_meta` is not mutated),
+`copyMeta` and `envelopeResult` keep it, and the envelope keeps its seven
+keys; the raw fallback for non-text `Content` does not add it. The key appears
+only when this set itself cut the text: an inner set's `mcprig/tool-out` is
+stripped on the outer set's boundary, and `invoke_many` entries carry only the
+text marker in `result`.
 
-The full answer is written `0600` to
-`<state dir>/tool-out/<random>.txt` — `MCPRIG_DATA_DIR` when set, otherwise the
-state directory (`~/.local/state/mcprig` by default), not `$TMPDIR`. The
-directory is created `0700` on first use without following symlinks; sweep and
-creation touch only the current user's own regular files. An answer within the
-cap is returned untouched — no file, no marker. A non-numeric or negative
-`maxBytes`, or one above 1048576, is an error like any other bad argument.
+The full answer is written `0600` to the spill file:
+`<state dir>/sets/<set>/tool-out/<16 hex>.txt` for a set started by the panel
+(the panel sets `MCPRIG_DATA_DIR=<state>/sets/<id>`),
+`<state dir>/tool-out/<16 hex>.txt` for a manual `serve` or a nested stdio
+process; the state directory is `~/.local/state/mcprig` by default, never
+`$TMPDIR`. Beside it sits `<16 hex>.owner` (`0600`) holding `<client fingerprint>
+<dump token>`; a full raw `CallToolResult` dump also has `<16 hex>.raw` (`0600`)
+containing `call_tool_result_v1` (text spills have no `.raw`). The directory is
+created `0700` on first use without following symlinks; sweep and creation
+touch only the current user's own regular files. A
+client is local when it is stdio (no peer address), an HTTP connection whose TCP
+peer is a loopback address (`127.0.0.0/8`, `::1`), the string `localhost`, or a
+same-host connection whose peer IP equals the local address of the accepted
+socket (`http.LocalAddrContextKey`) — for example a client connecting from
+`192.168.1.92` to a set bound on `192.168.1.92`; only connection addresses are
+used, never `Host` or `X-Forwarded-For`. Behind a local reverse proxy the
+loopback peer still counts as local — the divider is coarse, not a security
+boundary. Only local clients are shown the local path, in
+`_mcprig_truncated.local_path` and in text markers; a remote HTTP client gets
+only the `/tool-out/` URL. A non-numeric or negative `maxBytes`, or one above
+1048576, is an error like any other bad argument.
 
 ### Fetching the full answer over HTTP
 
-A set served over HTTP hands the file out instead of a path: over the same
+Over HTTP, a keyed set names the dump by a URL and serves it over the same
 listener, under the same guard as `/mcp` — the set's bearer key, `allowedHosts`
-and the `Origin` check. The marker names the dump by an absolute
+and the `Origin` check. `GET /tool-out/<set>/<name>?t=<token>` without
+`Authorization: Bearer <set key>` is `401`; the `?t=` query is the per-dump
+token, not the set key, and the set key never appears in a marker or an answer.
+A local client (stdio, an HTTP connection from a loopback peer, `localhost`, or
+a same-host peer whose IP equals the accepted socket's local address) also gets
+the absolute spill-file path in `_mcprig_truncated.local_path` and in the text
+marker; a remote HTTP client gets only the URL, never the local path.
+
+The marker names the dump by an absolute
 `scheme://host[:port]/tool-out/<set>/<name>?t=<32 hex>` address pointing where
 the client fetches it, not the panel. A panel set always carries its id in the
 path, so a proxy at one HTTPS origin routes `/tool-out/<set>/…` to that set's
@@ -814,29 +1432,32 @@ listener port the client cannot reach. The marker still does not resolve
 against the panel origin, so the default deployment gets an absolute address.
 Stdio keeps the dump-file path itself and appends `?t=<token>`: no URL, because
 the file is on the caller's own filesystem; the token lets an outer set verify
-the dump's `.owner` before restoring it. An open HTTP set has no key, so its
-marker also keeps the file path, with `?t=<token>`. A request with an empty or
-invalid `Host` over HTTP keeps the relative `/tool-out/<name>?t=<token>` form. `transport.toolOutBase`
-always wins over the request `Host`, so `MCPRIG_PUBLIC_URL` still names the set
-the way the outside world knows it.
-A structurally cut JSON answer carries the address inside `_truncated`
-(`http://192.0.2.10:9220/tool-out/main/1f3c9a2b7d4e5f60?t=3c7e9a1b5d2f4e6a8c0b1d3f5a7e9c2d`);
-the marker of a raw cut reads:
+the dump's `.owner` before restoring it. A set without a key (an open set) has
+no `/tool-out` URL: a local client sees the file path with `?t=<token>`, and a
+remote client reads `полный ответ недоступен удалённому клиенту`. A request with
+an empty or invalid `Host` over HTTP keeps the relative
+`/tool-out/<name>?t=<token>` form. `transport.toolOutBase` always wins over the
+request `Host`, so `MCPRIG_PUBLIC_URL` still names the set the way the outside
+world knows it. A structurally cut answer carries the URL in
+`_mcprig_truncated.ref` (a local client also gets `local_path`), and the marker
+of a text cut for a remote client reads:
 
 ```text
 [обрезано: 32630 из 149873 байт, полный ответ — http://192.0.2.10:9220/tool-out/main/1f3c9a2b7d4e5f60?t=3c7e9a1b5d2f4e6a8c0b1d3f5a7e9c2d]
 ```
 
+For a local client the marker also names the file:
+`[обрезано: 32630 из 149873 байт, локальный файл — /home/user/.local/state/mcprig/sets/main/tool-out/1f3c9a2b7d4e5f60.txt, полный ответ — http://192.0.2.10:9220/tool-out/main/1f3c9a2b7d4e5f60?t=3c7e9a1b5d2f4e6a8c0b1d3f5a7e9c2d]`.
+
 `GET /tool-out/<set>/<name>?t=<token>`, or the legacy
 `GET /tool-out/<name>?t=<token>`, returns the whole answer:
-`text/plain; charset=utf-8`, `no-store`, byte ranges honoured
-(`Range: bytes=0-9` is a `206`), `HEAD` answering the length without the body.
-A request whose set id is not this set's id is `404`. The reader opens only a
-regular dump and `.owner` inside the trusted root; a symlink or another
-non-regular file is `404`.
-The name is the file name without `.txt`, sixteen hex characters; anything else
-is `404`, and so is a name whose file is gone, a missing or wrong token, or a
-sidecar from before the token.
+`text/plain; charset=utf-8`, `no-store`, `Referrer-Policy: no-referrer`, byte
+ranges honoured (`Range: bytes=0-9` is a `206`), `HEAD` answering the length
+without the body. A request whose set id is not this set's id is `404`. The
+reader opens only a regular dump and `.owner` inside the trusted root; a symlink
+or another non-regular file is `404`. The name is the file name without `.txt`,
+sixteen hex characters; anything else is `404`, and so is a name whose file is
+gone, a missing or wrong token, or a sidecar from before the token.
 
 A dump older than the retention TTL is `410 Gone` — the marker's promise has run
 out. The endpoint reads the TTL of its own process, once at start: a set started
@@ -874,7 +1495,7 @@ Input: `{"calls": [{"server": "echo", "command_name": "echo", "parameters": {"te
 
 | field | meaning |
 | --- | --- |
-| `calls` | required; 1 to 8 calls, each shaped like one `invoke_command` call, its own `timeoutMs` included |
+| `calls` | required; 1 to 8 call objects; the only allowed keys are `server`, `command_name`, `command`, `parameters` and `timeoutMs`, and any other key (including `envelope`) rejects the whole batch before execution (0 upstream calls) |
 | `maxBytes` | optional cap applied to **each** answer; same default and limits as `invoke_command` |
 
 A call's `server` may be a path inside a nested set. That entry is the same
@@ -888,11 +1509,29 @@ time (eight at once made a downstream drop the batch), and at most 8 run in
 total; the same per-server limit applies to a single `invoke_command`. The
 fan-out budget exists only when the set carries a `requestTimeout`: it is then
 the largest of the set's `requestTimeout` and the `timeoutMs` of its calls, so a
-call that asked for more room is not cut short before its own limit. A call's
-own `timeoutMs` bounds both its wait for a slot and the call itself. Without a
+call that asked for more room is not cut short before its own limit, and it
+covers the whole batch, preparation included. A call's own `timeoutMs` bounds
+its whole entry — path resolution (`resolveServer`, including the root's
+catalog/`list_servers`), preparation (catalog/quarantine read, nested
+`describe_commands`, preflight, rate limit) and slot wait — as well as the call
+itself. Without a
 `requestTimeout` there is no fan-out budget, and a neighbour's limit never
 reaches a call that brought no `timeoutMs` of its own; such a call has no limit
 once started, but its wait for a slot is still bounded by a default of 30 s.
+
+Each entry also runs the same preflight as `invoke_command` (required
+arguments, top-level simple types, suggested call, unknown keys under
+`additionalProperties: false` and case/`_`/`-` typos of declared properties;
+see [Preflight](#preflight)). A refused entry becomes `ok: false` with
+a non-empty masked `error` carrying the cause and `ms` of that entry's own wait
+(from the start of its processing, so a slow neighbour does not inflate it), and
+the rest of the batch still runs; if every entry failed, the batch carries
+`isError: true`. A call's own `timeoutMs`, `requestTimeout`
+or sandbox `timeoutSec` is its deadline: on expiry the downstream call is
+cancelled (`notifications/cancelled`) and the server session is dropped, so the
+next call opens a new session (for a stdio server, a fresh process); one
+process/session per server means one entry's timeout can break parallel entries
+to the same server, as in `invoke_command`.
 
 The answer is an array with one entry per call, **in the order of `calls`**, not
 in completion order:
@@ -908,31 +1547,58 @@ in completion order:
 `timeoutMs` or the set's `requestTimeout`; the answer's `_meta.timeoutMs` is the
 fan-out budget. Both are omitted only when no limit applies.
 
-`result` is always present. It is what `invoke_command` would return — the text
-of a single text item (`""` when the tool answered with an empty string), or the
-whole result object otherwise — truncated at `maxBytes`; a call that produced no
-answer carries `null`, so an empty answer and no answer are different states. A call that
-failed — unknown or disabled server, denied by permissions, transport error,
-timeout, or a downstream result with `isError: true` — keeps its slot with
-`ok: false` and `error`; the other calls are unaffected. For a permissions
-refusal `result` keeps the whole result object on purpose: `invoke_command`
-shows its client only the text, while the fan-out keeps the marker in `content`
-and `_meta.lazyMcpPolicy: "blocked"` so a host reading the JSON can see it;
-`error` carries the same `🚫 Blocked by mcprig policy: …` text.
+In Code Mode (`execute`) `r` is the bare JS array of entries (not wrapped in
+`{calls}`); a partial failure has `isError: false` and returns `r` with
+`ok: false` on failed entries, while a fully failed batch keeps `isError: true`
+and `execute` throws an `Error` whose `e.message` is the JSON array of entries
+(`parseMcpCatch` returns `form: "batch"`); raw MCP carries the same JSON array
+in `content[0].text` with no `structuredContent`.
+
+`result` is always present. It is what a call would see from
+`invoke_command`/Code Mode: the `structuredContent` object for a structured
+answer (the original when it fits, or the shortened object with
+`_mcprig_truncated`; never a `{content, structuredContent}` wrapper; a FastMCP
+`{"result": "<json>"}` wrapper is not unwrapped here, only `envelope.data`
+unwraps it, and a cut FastMCP wrapper arrives in the same
+`{"result": "<shrunk JSON>", "_mcprig_truncated": …}` shape as in
+`invoke_command`, with the same inner valid JSON for the same answer); otherwise
+the text of a single text item (`""` when the tool
+answered with an empty string) — including a structured answer that fell back
+to text or a text or raw answer cut by `maxBytes`, which arrive as that
+marker-bearing string; otherwise the whole result object (`content`, `_meta`,
+`isError`). The whole result object appears for a policy or quarantine refusal
+on purpose: `invoke_command` shows its client only the text, while the fan-out
+keeps the marker in `content` and `_meta.lazyMcpPolicy: "blocked"` so a host
+reading the JSON can see it; it also appears for any other uncut answer that is
+neither a single text item nor `structuredContent` — zero content items,
+several content items within the cap, or non-text content (image, resource). A
+truncated answer always reduces to the shortened `structuredContent` object or
+a single marker-bearing string. A call that produced no answer carries `null`,
+so an empty answer and no answer are different states. `envelope` belongs to
+`invoke_command` only: even with `envelope: true` on a single call, an entry's
+`result` here is the unpacked value, never the envelope; `envelope` inside
+`calls` rejects the whole batch before anything runs (0 upstream calls). A call
+that failed — unknown or disabled server, denied by permissions, transport
+error, timeout, or a downstream result with `isError: true` — keeps its slot
+with `ok: false` and `error`; the other calls are unaffected. A local refusal
+before the upstream call is recorded under the entry's server and tool, like a
+successful call; a batch-wide refusal is one record with `server: "mcprig"`,
+`tool: "invoke_many"` (see [Counters](#counters)). For a permissions
+refusal `error` carries the same `🚫 Blocked by mcprig policy: …` text.
 
 The whole answer is capped at 1048576 bytes, the same ceiling as one
 `invoke_command`: `maxBytes` bounds each entry, not their sum. An over-cap
-fan-out is cut structurally while the assembled document is at most 8 MiB, so it
-stays one JSON array — the entries that remain keep their order and their
-`ok`/`error` fields, the truncation marker as the last element says how much
-arrived; a larger document takes the raw cut described above. The full answer
-goes to `tool-out/` with a marker the client can fetch, exactly as for a single
-call. `isError: true` of a fully failed fan-out survives the cut.
+fan-out is cut text-only: the JSON array text is cut on a UTF-8 (and where
+possible word) boundary and ends with the truncation marker — the answer on
+the wire is therefore plain text, not valid JSON — and the full JSON array
+goes to the spill file (`tool-out/`) with a marker the client can fetch,
+exactly as for a single call. `isError: true` of a fully failed fan-out
+survives the cut.
 
 Bad input fails the whole request with `isError: true` and nothing is run: no
 calls, more than 8, an unknown key inside a call, a missing `server` or
 `command_name` (or its alias `command`), `parameters` that is not an object, or
-a bad `maxBytes`. When every call failed, the answer itself carries
+a bad `timeoutMs` or `maxBytes`. When every call failed, the answer itself carries
 `isError: true`; a partial failure stays data with `ok: false` on the entries
 that failed.
 
@@ -957,11 +1623,25 @@ nothing".
 ### list_resources / list_prompts
 
 Input: `{"server": "notes"}` or `{}` (both fields optional; `maxBytes` is
-optional too, with no default cap, as in `list_commands`).
+optional too, with no default cap, as in `list_commands`; `0` or absent means
+no cap). `list_resources` returns only resources of downstream servers that
+name `resources` in `expose` — usually `{"resources": []}` — and never includes
+the proxy's own `skill://` resources (those are served by protocol
+`resources/list` and the `skills/list` extension and read with
+`read_resource` by URI alone). In Code Mode (`execute`) `r` is the bare array
+(with `server`), the map keyed by server name (without `server`) or
+`{"resources": []}` / `{"prompts": []}` when nobody exposes the surface; raw
+MCP carries the same JSON in `content[0].text` with no `structuredContent`.
 
-With `server` the answer is an array; without it, an object keyed by server
-name over every usable server that exposes that surface — a server without
-`expose` does not appear at all:
+With `server` the answer is a JSON array (`[]resourceInfo` or `[]promptInfo`);
+an empty list is `[]`, never `null`. Without `server`, an object keyed by
+server name over every usable server that exposes that surface — a server
+without `expose` does not appear at all — and each working server's value is an
+array, `[]` when it has none; a failed server's value is `{"error": "…"}`, and
+when every server failed the object also carries `_errors` with the first
+reason. When no server of the set exposes the surface,
+the answer is `{"resources": []}` or `{"prompts": []}` (valid JSON in
+`content[0].text`), not `{}`:
 
 ```json
 [
@@ -978,7 +1658,10 @@ name over every usable server that exposes that surface — a server without
 
 Both listings follow `nextCursor` for up to 20 pages; a repeated cursor or a
 server that still returns one after 20 pages is an error instead of a partial
-catalog — `ресурсы: больше 20 страниц resources/list — список неполон` or
+catalog. A nil resource, prompt or prompt argument from an upstream is a local
+server error (`ресурсы: элемент N пуст`, `промпты: элемент N пуст`, `промпты: у
+<name> аргумент N пуст`) instead of a panic, and in an aggregate answer it
+becomes that server's `{"error": …}` — `ресурсы: больше 20 страниц resources/list — список неполон` or
 `промпты: больше 20 страниц prompts/list — список неполон`, and in an
 aggregate answer that server appears as `{"error": "…"}`. A reconnect during a
 listing restarts it from an empty list, so entries are not duplicated.
@@ -1002,22 +1685,42 @@ The three missing-field cases get separate messages: both empty —
 `uri` empty — `uri обязателен: передайте uri ресурса, например test://open/one`;
 `server` empty with a non-skill URI —
 `server обязателен для downstream-ресурса: передайте server и uri из list_resources; скилл прокси читается по uri skill://mcprig/<имя>/SKILL.md, вложенный — skill://mcprig/<server>/<имя>/SKILL.md`.
+A `skill://` URI together with a non-empty `server` is refused before the
+`expose` check with `для ресурса скилла <uri> параметр server не нужен:
+вызовите read_resource только с uri (пример: read_resource({uri:
+"skill://mcprig/<server>/<skill>/SKILL.md"})) — серверы апстрима и expose
+ресурсов здесь не используются`. Without `maxBytes`, or with `0`, the cap is
+32768 bytes, as in `invoke_command`.
 
 The answer carries the upstream `contents[]` unchanged — `uri`, `mimeType`, and
-`text` or `blob` (base64) — cut at the cap; the marker names the file with the
-whole answer, and the server's own secrets are scrubbed as in any other answer.
+`text` or `blob` (base64) — cut at the cap; in Code Mode (`execute`) `r` is the
+bare JS array `[{uri, mimeType, text|blob}]` (not `r.contents`), while raw MCP
+carries the same JSON in `content[0].text` with no `structuredContent`. The
+marker names the file with the whole answer, and the server's own secrets are
+scrubbed as in any other answer.
 
 ### get_prompt
 
 Input: `{"server": "notes", "name": "greet", "arguments": {"who": "мир"}}`.
-`arguments` is a string-to-string map; the upstream messages come back
-unchanged in the `prompt` result.
+`server` and `name` are required exact names (nested paths are refused) and
+the server must expose prompts; `arguments` is an optional flat
+string-to-string map. The upstream `GetPromptResult` comes back as JSON
+`{"description": "…", "messages": [{"role": "user", "content": …}]}` in the
+result text (secret-scrubbed and capped at `maxBytes`, default 32768, and `0`
+also uses the default); in Code Mode (`execute`) `r` is that parsed object
+`{description, messages}`; a policy `prompt:<name>` block is `isError: true`
+with `_meta.lazyMcpPolicy: "blocked"`.
 
 ### What is refused
 
 A server without the matching `expose` entry, or a surface the server does not
-have (a `resources/read` answer is `isError: true` with `Error: <server>:
-набор не отдаёт ресурсы — добавьте "resources" в expose этого сервера`).
+have, is refused with `isError: true`: the server name and
+`сервер не отдаёт ресурсы` (or `промпты`), then, when other usable servers
+expose that surface (up to five names),
+`; ресурсы есть у: a, b — передайте одно из этих имён в server`; otherwise
+`, и больше в наборе их нет — добавьте "resources" в expose этого сервера`
+(`"prompts"` for prompts). For example:
+`fx: сервер не отдаёт ресурсы; ресурсы есть у: a, b — передайте одно из этих имён в server`.
 
 ### Permissions
 
@@ -1040,39 +1743,174 @@ a rule names the resource or prompt.
 
 ## Secret scrubbing
 
-Before an answer is counted or written to `tool-out`, all of its MCP `Content`
-is scrubbed of the server's own secrets: every `env` and `headers` value of at
-least 8 characters is replaced with `***`. The walk covers every content type on
-any depth: `TextContent` text; `EmbeddedResource` resource text, URI, MIME
-type and metadata (its blob is not rewritten); `ResourceLink` URI, name, title,
+Before an answer is counted or written to `tool-out`, all of its MCP `Content`,
+its `structuredContent` and the result's top-level `Meta` (`_meta`) are scrubbed
+of the server's own secrets: each value in the server's inventory is replaced
+with `***`. The scrub works on copies — the original result is not mutated, and
+the same pointer is returned when nothing changed. The inventory selects actual
+secrets rather than every `env` and `headers` value:
+
+- a value under a secret-named key — the name is split into words on `_`, `-`,
+  `.` and camelCase and matched whole-word against `pass`, `passwd`,
+  `password`, `passphrase`, `passcode`, `pwd`, `pw`, `token`, `secret`,
+  `key`, `apikey`, `api`+`key`, `auth`, `authorization`, `bearer`,
+  `credential`, `cookie`, `sig`, `signature` and the like, plus glued ALL-CAPS
+  suffixes (`*PASSWORD`, `*PASSPHRASE`, `*PASSCODE`, `*CREDENTIAL`, `*SECRET`,
+  `*TOKEN`, `*PWD`, `*PW`, `*PASS`; `COMPASS`, `BYPASS`, `SURPASS`,
+  `TRESPASS` and `WINDPASS` are exempt; `MONKEY` is not `KEY`). A standalone
+  `AUTH`, `COOKIE`, `Set-Cookie`, `HTTP_COOKIE`, `SIG` or `SIGNATURE` is
+  secret, while attribute names like `AUTH_MODE`, `AUTH_TYPE`,
+  `AUTH_METHOD`, `COOKIE_PATH`, `COOKIE_DOMAIN`, `COOKIE_NAME`,
+  `COOKIE_MAX_AGE` and `COOKIE_SAMESITE` are not. Trimming and stripping a
+  leading `Authorization` scheme are applied first (`Bearer`, `Basic`,
+  `Token`, `Digest`, case-insensitive); `Bearer` contributes only the token
+  (previous form), while `Basic`, `Token` and `Digest` contribute both the
+  remainder and the original header line. A scheme word alone under a secret
+  name (`token`, `basic`, `digest`, `bearer`) is itself a value and is masked.
+  A `Bearer` token shorter than 4 characters masks the whole `Bearer abc`
+  header line instead of the bare `abc`, which stays readable elsewhere and
+  does not enter `Secrets()` alone; `Basic`/`Token`/`Digest` with a short
+  remainder likewise contribute only the full header line, not the bare word.
+  Cookie fields (`Cookie`, `Set-Cookie`, `HTTP_COOKIE`) are also split on `;`:
+  the whole line, each `name=value` pair and each value are masked. All values
+  under a secret name (including cookie pairs and values) are masked from 4
+  characters. A secret name wins over whitespace and stop-words: a password
+  `DB_PASSWORD="correct horse battery"` or `production` is masked whole
+  because the name says so, not the value shape;
+- from a URL under any other name (`scheme://…`), the password in userinfo
+  (raw and decoded), a token-like username of 16+ characters (a provider prefix
+  such as `ghp_`, `gho_`, `ghs_`, `ghr_`, `github_pat_` or `glpat-`, a UUID or
+  a random token), token segments in the path (a Slack webhook tail, a Telegram
+  `bot<token>` segment) and values of query parameters with a secret name
+  (raw and decoded), at least 4 characters — a `?token=...` parameter masks
+  its value, not the parameter name. A UUID in userinfo is a credential
+  and is masked, while a UUID in the path without userinfo
+  (`https://host/services/<uuid>`) stays visibly readable. Host, port and clean
+  path stay visible, and a URL without passwords, token segments or secret
+  query is not masked at all — clean endpoints such as
+  `http://192.168.1.50:6333`, `/collections/codebase_c5dd46ace7c7`,
+  `/api/v1/host/list` and `/services/T00/B00` stay readable. A password shorter
+  than 4 masks the whole URL and the `user:pass` userinfo instead, so
+  credentials do not survive. An opaque/JDBC address
+  (`jdbc:postgresql://app:pass@db:5432/prod`, mysql alike) is parsed
+  recursively into its inner URL, so the password is masked in the real error
+  too while the `jdbc:…://` prefix, host, port and database stay visible; a
+  broken inner URL (percent escape, space) still yields the raw userinfo
+  password, and a benign JDBC URL without credentials stays visible. When
+  `url.Parse` fails (a malformed percent escape or a space), the raw fallback
+  still takes the raw userinfo password and raw and decoded secret query
+  values;
+- a scheme-less DSN (`root:pass@tcp(db:3306)/app`) contributes the userinfo
+  password raw and decoded — a password with `@` is cut at the last `@` before
+  the host/database — while host, port and database stay visible; a password
+  shorter than 4 characters (`root:abc@tcp(db:3306)/app`) does not enter the
+  inventory bare — only the contextual `root:abc` userinfo pair is masked, so
+  a standalone `abc` elsewhere stays visible;
+- a connection string of `key=value`, `key='value'` or `key="value"` pairs
+  separated by `;` or whitespace (`Server=db;User Id=sa;Password=…`,
+  `host=… user=… password=…`) contributes values under secret names; benign
+  pairs such as `Server=db`, `User Id=sa` and `host=db` stay visible;
+- from a non-URL value under a non-secret name, only a random-token shape: at
+  least 16 characters, no whitespace, not a path or JSON/list/quotes, not an
+  IP, hostname, `host:port` or UUID (`8-4-4-4-12`), not a common stop-word
+  (`production`, `development`, `staging`, `testing`, `localhost`, `external`,
+  `internal`, `enabled`, `disabled`, `default`, `application/json`, `true`,
+  `false`, `none`, `null`, `auto`, `local`, `remote`, `sandbox`, `debug`,
+  `info`, `warn`, `error`), with a digit or mixed case and Shannon entropy
+  above 3.5 bits per character, or 32+ hex characters (letters `a`–`f` alone
+  included), a 32+ alphanumeric token with digits, or a JWT under a benign name
+  (three base64url segments separated by `.`, the first starting with `eyJ` and
+  at least 12 characters, e.g. `Cf-Access-Jwt-Assertion: eyJ…`); `_` and `-` are
+  allowed inside. Benign modes, paths, collection names, node addresses and
+  public URLs stay readable, including hosts such as `example.com`,
+  `db.internal.example.org` and `long-service-name.internal.example`.
+
+`ExplicitSecrets` is the admission predicate for skills and repeats the same
+parsing of secret fields: secret-named values from 4 characters (including
+4–7-character passwords such as `pass12`), `Authorization` scheme forms (the
+remainder when it has 4+ characters and the full line; for a short `Bearer`
+token the full `Bearer abc` line), and cookie pairs and values. A skill whose
+frontmatter repeats an explicit secret is refused rather than masked — skipped
+in the list and rejected on get and copy — because a client compares the
+frontmatter with `SKILL.md` byte for byte; benign frontmatter stays visible
+verbatim.
+
+Replacement is longest secret first: a secret of 8 characters or more is
+replaced anywhere, a shorter one (4–7) only as a whole token with
+non-alphanumeric boundaries — a password `root` leaves `rootfs` intact but is
+masked in `root=1`, `"root"` or spaces (so `{"password":"root"}` becomes
+`{"password":"***"}`). The walk covers every content type on any depth:
+`TextContent` text; `EmbeddedResource` resource text, URI, MIME type and
+metadata (its blob is not rewritten); `ResourceLink` URI, name, title,
 description, MIME type and metadata; `AudioContent`/`ImageContent` MIME type
 and metadata; `ToolUseContent` ID, name and input; `ToolResultContent` ID,
 content, structured content and metadata recursively; `Meta` is walked
-recursively on every content and resource type. Binary data
-stays byte-for-byte as it was. The server's OAuth `clientSecret` and
-the access and refresh tokens stored for it are masked as well — every non-empty
-value regardless of length, together with up to four recent token generations
-and previous client secrets after a change, so a call started before a refresh
-or a reload cannot leak the old value. The
-panel's own paths — probe, browse and the log endpoints — additionally mask
-values substituted from `${VAR}` into the server's `url`, `command` and `cwd`;
-the set process does not expand those fields
-([configuration.md](configuration.md#secrets)). A leading `Bearer ` is
-stripped first. `structuredContent` is walked at any depth: every string value
-is masked against the inventory, and a non-empty string under a sensitive key
-name (`authorization`, `token`, `key`, `secret`, `password`) becomes `***` even
-when the value is not in the inventory. Map keys, the shape and non-string
-scalar types are left unchanged, so clients that read the result by schema keep
-working. Server metadata sent to clients is scrubbed the same way on
-`list_commands`, `describe_commands`, `search_tools`, `list_resources`,
+recursively on every content and resource type. Binary data stays
+byte-for-byte as it was. `ResourceLink` URI and embedded resource `URI` values
+use literal plus numeric-token masking at URI token boundaries and also inspect
+decoded URI components — userinfo, path segments, query names and values and
+fragment. Query decoding applies both standard form semantics (`+` as space)
+and literal `+` semantics, so partially percent-encoded secrets and literal `+`
+both match; decoded component text is matched against literal secrets as well
+as equivalent numeric tokens with the same longest-first rules as `ScrubSecrets`
+(8+ bytes anywhere, 4–7 bytes whole-token boundaries), span collection is
+linear in matches (no quadratic scan), overlapping decoded spans are unioned
+and only matched raw spans are replaced (URL-encoded literals such as `%2B`,
+`%40`, `%2F`, `%3D` in userinfo/path/query/fragment and numeric `1e+21`/
+`1e%2B21` for `1e21` are covered), non-secret URLs stay byte-for-byte, and
+binary blobs are untouched; `ResourceLink` name, title, description and MIME
+type and embedded resource MIME type use the JSON-aware text mask. The server's OAuth `clientSecret` and the access and
+refresh tokens stored for it are masked as well — every non-empty value
+regardless of length, together with up to four recent token generations and
+previous client secrets after a change, so a call started before a refresh or
+a reload cannot leak the old value. The panel's own paths — probe, browse and
+the log endpoints — additionally mask values substituted from `${VAR}` into
+the server's `url`, `command` and `cwd`; the set process does not expand those
+fields ([configuration.md](configuration.md#secrets)). `structuredContent` is
+walked at any depth: every string value is masked against the inventory, and a
+non-empty string under a sensitive key name (same rules as the inventory:
+`authorization`, `token`, `key`, `secret`, `password`, `passphrase`,
+`credential` and their compound or plural forms) becomes `***` even when the
+value is not in the inventory. The result's `_meta` is treated the same way —
+recursively by inventory and by secret key name. Map keys, the shape and
+non-string scalar types are left unchanged, so clients that read the result by
+schema keep working, with one exception: a JSON number whose literal matches a
+secret in the inventory (same boundaries, and equivalent numeric notation such
+as `1e21`/`1e+21`) becomes the string `"***"` in `structuredContent`, JSON text
+and FastMCP wrappers, keeping JSON valid; other numbers stay exact
+(`json.Number`, no float64 rounding). Ordinary answers (`TextContent`, FastMCP
+`result` strings, `invoke_many` entries and proxy error texts) are scrubbed with
+the whole set's secret inventory, not only the called server's; JSON objects and
+arrays are parsed with `json.Number` and structurally masked before deciding
+nothing changed, and plain text also masks numeric tokens matching the
+inventory. Numeric normalization compares mantissa and exponent without
+building powers (bounded literal length/exponent), so huge literals such as
+`1e100000000` do not cause blowup. Server metadata sent to clients is scrubbed the same way
+on `list_commands`, `describe_commands`, `search_tools`, `list_resources`,
 `list_prompts` and `list_servers`, including nested entries: names,
 descriptions, URIs, MIME types, metadata and JSON Schema values or defaults are
-masked while keys and the valid JSON Schema shape stay. The panel's resource and
-prompt viewer uses the same scrubber across every MCP `Content` type and
+masked while keys and the valid JSON Schema shape stay. The panel's resource
+and prompt viewer uses the same scrubber across every MCP `Content` type and
 `ResourceContents` text, URI, MIME type and metadata; binary blobs stay
 untouched. A secret typed literally into `url` or `command` instead of `${VAR}`
-is not part of the inventory and is not masked; use `${VAR}`. The reason: an
-upstream repeats the key in an error body (tavily returns `api_key` in
+is not part of the inventory and is not masked; use `${VAR}`. Error text the
+proxy itself produces is scrubbed with the same inventory: quarantine and
+lock-failure messages, per-server `{"error": …}` values of partial
+`list_commands`, `list_resources` and `list_prompts` answers (those return
+`isError: false`, so the result walk does not see them), `read_resource` error
+answers, and unknown-server errors; tool names quoted in those texts escape
+`\r` and `\n`. An invalid `oauth.redirectUrl` is masked with `ScrubSecrets` and
+`appendURLSecrets` in the `OAuth.validate` message before it enters
+`ConfigError` — host and path stay visible, userinfo password and secret query
+values become `***`, and a password shorter than 4 masks the whole URL — and
+the inventory includes the credentials of `OAuth.RedirectURL` (userinfo
+password raw and decoded, secret query values, raw/token fallback), so a valid
+loopback redirect URL with `?token=` is masked too. `list_servers`' `error` and `last_error` fields are masked with
+the secrets of the whole set (`last_error` is one line of at most 500 runes,
+scrubbed when written and again when read; `url` masks a userinfo password), so
+one server's failure cannot reveal another server's key; `text`, `data` and
+`error` of `envelope: true` answers and error text of `invoke_many` entries and
+nested-path calls are masked the same way, against the whole set's inventory. The reason: an upstream repeats the key in an error body (tavily returns `api_key` in
 validation details), and that text would otherwise reach the model context.
 
 ## Permissions
@@ -1105,15 +1943,73 @@ is not offered by `list_commands`, `describe_commands` or `search_tools`.
 
 ## Counters
 
-Every completed `invoke_command` — and every call inside `invoke_many` — is
-counted in the set process: per client, per server and per tool, with p50/p95
-and a ring of recent calls. A call addressed by a path is counted once at the
-outer level under the logical path and tool name (`rig-b/lemonade`,
-`lemonade_chat`), not as `invoke_command` on the set; the inner set records its
-own copy. A downstream result carrying `isError: true` counts
-as a failure. The panel reads this through `GET /stats`; in stdio mode the same
-counters and history are written to `$MCPRIG_DATA_DIR/stdio/stats/`, every call
-labelled `stdio` — there is simply no panel above the process to read them.
+Every `invoke_command` — and every call inside `invoke_many` — is recorded in
+`Stats.Record` (the set's call counters), including local refusals made before a
+request reaches the upstream: per client, per server and per tool, with p50/p95
+and a ring of recent calls; such refusals are visible in the panel and in
+`raw-YYYY-MM-DD.jsonl` as `failed: true`. A call addressed by a path is counted once at the outer level
+under the logical path and tool name (`rig-b/lemonade`, `lemonade_chat`), not as
+`invoke_command` on the set; the inner set records its own copy. A downstream
+result carrying `isError: true` counts as a failure. The panel reads this through
+`GET /stats`; in stdio mode the same counters and history are written to
+`$MCPRIG_DATA_DIR/stdio/stats/`, every call labelled `stdio` — there is simply
+no panel above the process to read them.
+
+A local refusal produces at most one record, never duplicated by a successful or
+upstream call, and internal service calls (`ServiceCall`) are not counted;
+records are written only when the set keeps statistics. Its `err` and
+`Tail.Message` are `<reason>: <scrubbed cause>`: `cause` is the refusal text
+masked with all set secrets (OAuth included), and `reason` is one of twelve:
+`strict_args`, `invalid_args`, `unknown_server` (an unknown server or nested
+child, or a malformed path; a resolution failure caused by an unavailable
+server or a catalog read error maps to `server_unavailable` or `tool_catalog`),
+`server_unavailable` (a server disabled or unavailable by config, including the
+root of a nested path), `policy_denied`, `quarantine`, `unknown_tool`,
+`tool_catalog` (the tool catalog (`tools/list`) or descriptor before the call
+could not be read for a reason other than the call budget or a client cancel;
+a nested set's server inventory (`list_servers`) read error is not classified
+by the outer set — the path call proceeds into the nested set, which resolves
+the child itself, retrying the `list_servers` read once on a dropped
+connection), `preflight`, `rate_limit`
+(also counted in `Throttled`/`ThrottledTools`; `RecordThrottled` adds no
+`Tail`/`raw` record of its own), `slot_timeout` (the wait for a free slot ran
+out: the call's own deadline or the default slot wait), or `timeout` (the
+`timeoutMs`/`requestTimeout` budget expired during preparation — path
+resolution, catalog read or dial before the call starts — or during the call;
+on the slot only the race when the slot is acquired as the budget expires). A
+client `context.Canceled` while waiting for a slot is not recorded, like any
+other client cancel. `strict_args` and the early top-level `invalid_args` (argument
+parsing and validation) are always recorded under `server: "mcprig"`,
+`tool: "invoke_command"`. An `invoke_many` entry records under its own server
+and tool, like a successful entry, at most one record per failed entry, and a
+batch-wide refusal (top-level `strict_args`, empty or more-than-8 `calls`,
+invalid batch input, parsing failure) is one record with `server: "mcprig"`,
+`tool: "invoke_many"`. A client `context.Canceled` and a failed dial that did
+not hit the call budget (`callCtx.Err() == nil`) are not recorded in
+`Stats`/`raw`; an expired budget on a dial before `CallTool` starts is one
+`timeout: ` record, and a call that already started (its outcome recorded by
+`callWithRetry`/`recordNestedCall`) gets no second record. In the record,
+`msg`/`error`, `server`, `tool` and `client` are masked with the secrets of the
+whole set and OAuth before writing; `server`, `tool` and `client` in statistics
+and `raw` are cut to `MaxLabelBytes` (64 bytes) and cleared of control
+characters (`CleanLabel`, now applied to `server` in `Stats.Record` too). Input
+`server` longer than 256 bytes or `command_name` longer than 512 bytes is
+refused as `invalid_args` with a short fixed message (`server слишком длинный
+(максимум 256 байт)`, `command_name слишком длинный (максимум 512 байт)`)
+without echoing the string, for `invoke_many` entries too. For local refusals
+`raw.ms`/`Tail.ms` is the wait from handler entry to the refusal for
+`invoke_command` and a nested path, and from the start of processing that entry
+for an `invoke_many` entry (after batch parsing, so a slow neighbour does not
+inflate it); upstream calls and successes keep the call's own duration
+(`callWithRetry`/`recordNestedCall`), and `envelope.ms` is the full handler
+time. The `latencies` calculation is unchanged: upstream calls still contribute
+the call's own duration, while recorded local refusals add their wait to refusal
+into their tool's sample, so p50/p95 for a tool with refusals include those
+refusals too. `policy_denied` and `quarantine` refusals keep their previous
+envelope, text and `_meta`; only the accounting changes. Known limitation of
+`ScrubSecrets`: a partial prefix of a longer secret that is cut at the
+8192-byte scan bound before matching (`msg`/`label` tail) can survive in the
+record; tails of secrets of 4+ bytes are trimmed (`trimPartialSecretSuffix`).
 
 The client label comes from `_meta["io.modelcontextprotocol/clientInfo"]` of the
 request being counted — the SEP-2575 per-request client info. It is written as

@@ -19,6 +19,10 @@ func main() {
 		Description: "Return the configured secret in text and nested structure.",
 		InputSchema: map[string]any{"type": "object"},
 	}, func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		items := []any{map[string]any{"secret": secret}, secret}
+		for i := 0; i < 80; i++ {
+			items = append(items, map[string]any{"secret": secret, "n": i})
+		}
 		return &mcp.CallToolResult{
 			Content: []mcp.Content{&mcp.TextContent{Text: "token=" + secret}},
 			StructuredContent: map[string]any{
@@ -26,7 +30,7 @@ func main() {
 				"safe":    "value",
 				"nested":  map[string]any{"token": secret},
 				"deep":    map[string]any{"a": map[string]any{"b": secret}},
-				"items":   []any{map[string]any{"secret": secret}, secret},
+				"items":   items,
 				"count":   float64(7),
 				"ok":      true,
 			},

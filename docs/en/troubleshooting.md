@@ -155,16 +155,33 @@ built-in TLS: keep the panel behind a proxy.
 
 ## 10. The answer came back cut
 
-**Symptom.** The result ends with `[обрезано: 32672 из 149873 байт, полный
-ответ — /…/tool-out/1f3c9a2b7d4e5f60.txt]`.
+**Symptom.** The result ends with `[обрезано: 32672 из 149873 байт, ...]` — for
+a local client, for example, `[обрезано: 32672 из 149873 байт, локальный файл
+— /home/user/.local/state/mcprig/sets/main/tool-out/1f3c9a2b7d4e5f60.txt,
+полный ответ —
+http://192.0.2.10:9220/tool-out/main/1f3c9a2b7d4e5f60?t=3c7e9a1b5d2f4e6a8c0b1d3f5a7e9c2d]`;
+a remote HTTP client sees `…, полный ответ — <URL>]` (or `полный ответ
+недоступен удалённому клиенту` for an open set with no URL). A structured cut
+carries its metadata in `_mcprig_truncated` inside `StructuredContent`
+(`original_bytes`, `returned_items`, `total_items`, `ref`, and `local_path` for
+a local client); a structured answer that does not fit its skeleton falls back
+to text (`StructuredContent: nil`) with the `[обрезано: …]` marker and the full
+compact JSON in the spill file.
 
 **Cause.** `maxBytes` defaults to 32768 (`invoke_command` and `invoke_many`;
 `list_commands` and `describe_commands` cut nothing without it), so a large
-answer is cut and the full one is written to `tool-out/`. The cap includes the
-raw cut marker (and its `structuredContent` note), so the kept head is shorter
-than `maxBytes` (32672 of 32768 with a typical local path).
+answer is cut and the full one is written to `tool-out/`: the original text for
+a text-only answer (or a large text `Content` beside a fitting
+`structuredContent`), or the full compact JSON of `structuredContent` for a
+structured cut. The cap counts the payload — the returned text including marker,
+or the compact JSON of the returned `structuredContent` — not the whole
+JSON-RPC envelope on the wire. The marker counts toward `maxBytes`, so the kept
+head is shorter than `maxBytes` (32672 of 32768 with a typical local path); for
+a structured cut the `_mcprig_truncated` metadata likewise counts.
 
-**What to do.** Read the file named in the marker (it lives 24 hours, the
+**What to do.** Read the file named in the marker or `_mcprig_truncated`: local
+clients get the absolute `local_path`; remote HTTP clients fetch the
+Bearer-protected `/tool-out/` URL with the set key (it lives 24 hours, the
 directory is capped at 256 MiB), or pass a larger `maxBytes` — up to 1048576.
 
 ## 11. The panel answers 500

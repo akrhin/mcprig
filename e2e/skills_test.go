@@ -524,7 +524,8 @@ func waitSkillQuarantineFor(t *testing.T, l *lifecycle, url, token, server, uri 
 				reason := quarantineReason(res, server)
 				origin := skillOrigin(skillEntry(res, uri))
 				if origin == "copy" && strings.Contains(reason, "обновление ждёт одобрения") &&
-					strings.Contains(reason, "изменился") && strings.Contains(reason, "одобрите") {
+					strings.Contains(reason, "изменился") && strings.Contains(reason, "Требуется одобрение оператором") &&
+					!strings.Contains(reason, "mcprig approve") {
 					return reason
 				}
 			}

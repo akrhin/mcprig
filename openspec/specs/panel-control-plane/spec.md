@@ -48,11 +48,13 @@ stored value MUST be dropped.
 
 ### Requirement: Server probe
 
-`POST /api/servers/<name>/probe` MUST run `initialize` and `tools/list` with a
-60-second budget and answer `200` with `{"ok":…,"tools":[…],"error":…,"ms":…}`.
-A failure MUST appear in `error` and MUST NOT change the status code. The probe
-MUST prepare the server as a set would — resolved `env` and header references,
-sandbox defaults and the owning set's OAuth token.
+`POST /api/servers/<name>/probe` MUST run `initialize` and `tools/list` within
+60 s and answer `200` with `{"ok":…,"tools":[…],"error":…,"ms":…}`. A failure
+MUST appear in `error` and MUST NOT change the status code. The probe MUST
+prepare the server as a set would — resolved `env` and header references,
+sandbox defaults and the owning set's OAuth token. `tools/list` MUST follow
+`nextCursor` for up to 20 pages and fail closed on a repeat, excess page or
+`Method not found` after page 1.
 
 #### Scenario: Probe reports the tool names
 - **WHEN** a reachable server is probed
@@ -65,6 +67,10 @@ sandbox defaults and the owning set's OAuth token.
 #### Scenario: Unknown server is not probed
 - **WHEN** the name is not in the registry
 - **THEN** the answer is `404`
+
+#### Scenario: Probe follows bounded pagination
+- **WHEN** a probed server pages `tools/list` with `nextCursor`
+- **THEN** up to 20 pages are followed; a cursor longer than 4096 bytes is refused at once without sending it, a repeated cursor is echoed shortened to 64 runes plus `…` after secret scrubbing, and a repeat or excess page answers `200` with `ok: false`, `tools: []` and a scrubbed `error` truncated to 800 chars; `Method not found` after page 1 fails closed
 
 ### Requirement: Server OAuth entry
 
@@ -199,13 +205,20 @@ running set and `throttled` counters when rate limits refused calls. A running
 set that does not answer MUST appear in `unreachable` with its error text only
 in the log (never in the answer); a stopped set's existing journal read or
 parse error MUST appear in `unreachable` and `errors` (`<set>: <reason>`),
-while a missing history directory answers empty. Rows MUST be newest
+while a missing history directory answers empty; a stopped set with a partly
+readable journal MUST still return its readable rows and counters together with
+`unreachable` and `errors`. Rows MUST be newest
 first and bounded strictly by the `before`/`after` window, with `*_seq` breaking
 a tie. `GET /api/stats` MUST answer the disk history with `period`, `from`,
 `to`, `approximate`, `totals`, `series`, `tools`, `servers`, `clients` and, for
 all sets, `bySet`; it MUST carry `errors` for history files that exist but
 cannot be read or parsed (and directory stat failures) while returning the
-readable data, and `unreachable` for sets without a history directory. Those
+readable data, and `unreachable` for sets without a history directory. `set=*`, `set=all` or an empty `set` MUST aggregate all sets and include
+`bySet`; `set=id:<id>` MUST select one set (including `set=id:all` for a legacy
+set with id `all`); a bare id other than `all`/`*` MUST still select that set for
+compatibility. Rotation rebuilds a corrupt day file from raw when raw
+exists; `30d` and `archive` fall back to raw with a warning, and archive reads
+uncovered raw days once with month over day over raw deduplication. Those
 `errors` reasons MUST have the absolute data-directory prefix stripped and the
 sets' secrets masked (relative paths/file names stay; the panel log keeps the
 full context (paths and cause) with known secrets masked).
@@ -230,6 +243,10 @@ full context (paths and cause) with known secrets masked).
 - **WHEN** statistics are requested for all sets
 - **THEN** the answer includes `bySet` rows for the sets that had calls
 
+#### Scenario: set=all stays a backward-compatible aggregate
+- **WHEN** a legacy set with id `all` exists and `/api/stats?set=all` is requested
+- **THEN** the answer aggregates all sets with `bySet`, while `/api/stats?set=id:all` returns only that set
+
 #### Scenario: Unknown set is not found
 - **WHEN** `calls` or `stats` names a set that is not registered
 - **THEN** the answer is `404`
@@ -250,7 +267,13 @@ full context (paths and cause) with known secrets masked).
 
 `POST /api/browse` MUST open a session to a server or an `entry`. At most 8
 sessions are kept; a new one evicts the least recently used idle one (in-flight
-are never evicted), and an idle session expires after 15 minutes. When all 8
+are never evicted), and an idle session expires after 15 minutes; the 30-second
+background health tick sweeps expired idle sessions, not only the next open. The
+`tools`, `resources` and `prompts` listings follow `nextCursor` up to 20 pages:
+a cursor longer than 4096 bytes fails at once without sending it, a repeated
+cursor is echoed shortened to 64 runes plus `…` after secret scrubbing, and a
+repeat or excess page is a `502` listing failure (a truncated catalog is never
+returned as complete); `Method not found` after page 1 fails closed. When all 8
 sessions are in flight and none can be evicted the answer MUST be `409` and the
 new session closed. A connect or
 catalog failure MUST answer `502`; an unsupported list method is empty. `GET`
@@ -315,7 +338,20 @@ listed it; `POST …/tools/approve` MUST approve one or all.
 `GET …/skills` MUST answer the inventory and quarantine rows;
 `POST|GET|PUT|DELETE …/skills[/<name>]` MUST create, read, replace and remove a
 data-directory skill and reload a running set; `POST …/skills/approve` MUST
-approve one or all. A skill mutation that loses the race with set deletion MUST
+approve one or all: it writes `skills.lock.json` first, then reloads a running
+set synchronously within the 10 s `approveReloadBudget` (3 s `reloadBudget` + 7 s
+for the set lock and configuration writes; a cancelled wait starts no new
+reload, a reload already holding the set lock and past its context check may
+finish; a ready result is drained and never dropped; budget errors avoid a raw
+`context deadline exceeded`). Success and a stopped set answer `200` with
+`{"approved":[…]}`, omitting `reloadError`; a refusal/failure/timeout answers
+`200` with the recorded `approved` list and a scrubbed `reloadError` with a
+reload hint; a repeated single approval is `409` and `{"all":true}` with nothing
+changed answers `200` with an empty `approved`. A skill editor save MUST check the generated `SKILL.md` size against the
+16 MiB total limit before decoding resources; resource paths crossing an
+existing file or directory MUST be refused before any write with `409`
+(self-conflicting new paths `400`) and the old files stay intact. A skill
+mutation that loses the race with set deletion MUST
 answer `404` and MUST NOT recreate the set directory; a missing set directory
 and a missing skills directory MUST be distinct `404` messages
 (`каталог набора <id> не найден` / `каталог скиллов <dir> не найден`).

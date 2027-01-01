@@ -365,12 +365,6 @@ func (a *auth) proxyOK(r *http.Request) bool {
 	return valid && r.Header.Get(a.userHeader) != ""
 }
 
-func (a *auth) proxyFailed(ip string) {
-	a.proxyMu.Lock()
-	defer a.proxyMu.Unlock()
-	a.proxyFailedLocked(ip, time.Now())
-}
-
 func (a *auth) proxyFailedLocked(ip string, now time.Time) {
 	for k, v := range a.proxyFails {
 		if now.After(v.reset) {

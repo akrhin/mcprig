@@ -105,10 +105,33 @@ replaces the block) through `PUT /api/sets/<id>`. Embedded rows are read-only;
 detail read succeeds. The downstream table is separate: copy/live origin and a
 pending marker, approved one row at a time; `#skills-table` and
 `#skills-lock-table` use `table-layout: fixed` with fixed percentage columns so
-a long error or description wraps inside its cell. The list is refreshed on every load
+a long error or description wraps inside its cell. `approveSkill`/`approveAllSkills`
+(`web/app.js:5415-5455`) always re-read `loadSkills().then(...)` and show a
+non-empty `reloadError` from `POST …/skills/approve` in `#skills-err` via
+`apiErrText`; transport/HTTP errors keep going to `.catch` with
+`skills.approveFail` (the synchronous reload has a 10 s server budget; the panel
+shows the scrubbed reason and the hint to reload/restart the set). The list is refreshed on every load
 of the tab, not by the state tick. Demo data: `mock/skills.json` (`mockSkills`,
 `web/app.js:1531`); `mockSend` also applies `POST …/skills/approve` one row or
 `{all:true}` in memory.
+
+**P6 UI state and honest errors.** `st` keeps `authMode` from `/api/state`; the
+top bar shows `#logout` only for `password`/`proxy+password` and posts
+`/api/logout` before going to `/login`. `keyProfile` survives language switches
+(`fillKeyProfiles(set, reset)` keeps the selection and marks a vanished profile as
+a disabled option; submit refuses until another is chosen), and unsaved Search
+fields are saved/restored around `relang()` (cleared on save or set change).
+`callsErr`/`kpiErr`/`st.st.err` keep history errors across language switches and
+set changes: KPIs, Calls and Statistics render unavailable/loading/partial states
+with `stats.unavailable`/`stats.partial`/`calls.unreachTitle`/`calls.partial`,
+keep readable rows/numbers and show a real zero only after a complete read.
+Import reloads the registry export (`loadIoRegistry`, export buttons disabled
+while loading/failing); loaded-calls no-match keeps `calls.more`; Tools
+distinguish `tools.emptyTitle` from `tools.noMatchTitle`; copy-key uses
+`head.copyKey` ("Copy key prefix"); `applyTab(name, reveal)` scrolls the active
+tab into view on routes/setTab. Statistics use `set=*` for all sets and
+`s-set=id:all` for a legacy `all` set, while `s-set=all` still means all sets;
+`mockStats` treats `q.set === '*'` as all sets.
 
 **Rendering is manual DOM with keyed reconciliation.** `el()` builds nodes
 (`web/app.js:1350`); `sync(box, items, key, make, fill)` keeps a
@@ -226,6 +249,20 @@ mask `oauth.clientSecret` as `***` and validate the OAuth shape like the daemon.
 combined with the **Server** filter; `openTools()` (`web/app.js:4567`) sets the
 server filter and resets the query.
 
+- **R4 UI (2026-12-31).** `st.keyProfileMissing` (`web/app.js:1332`) survives
+  `profiles: []` and language switches: `fillKeyProfiles` keeps the vanished
+  profile as a disabled option with `#keys-warn` and blocks POST until an
+  explicit no-profile/other choice or reset. Host/Calls keep `callsErr`/
+  `callsUnreachable`/`callsErrors` separate from KPI errors (`renderHostCalls`
+  `web/app.js:3273`), `loadCalls`/`loadMoreCalls` (`:3936,3981`) merge
+  `errors`/`unreachable` across pages and keep the button on bad/empty pages.
+  `logout` (`:7200`) calls `expireSession` (`:2262`) before
+  `location.replace('/login')` and clears DOM/state/issued key/export data;
+  `invalidateIoRegistry` (`:4156`) and sequence checks drop stale export
+  responses after import. `statsSetParam` (`:4874`) sends `set=*` for aggregate
+  and `set=id:all` for a legacy set; facet cache keys use the canonical
+  selector.
+
 ## Flow
 
 1. `theme.js` sets theme and `lang`; deferred `app.js` then boots: restores
@@ -248,7 +285,7 @@ server filter and resets the query.
    `/api/env` 30 s only when the Variables page is shown (`web/app.js:6771-6787`);
    health also has a 15 s server-side cache (`internal/manager/health.go:24`).
 5. Operator action: `act()` (`web/app.js:5704`) disables the button, `POST`s
-   `/api/sets/<id>/{start,stop,restart}` (route `internal/manager/api.go:864`)
+   `/api/sets/<id>/{start,stop,restart}` (route `internal/manager/api.go:802`)
    and restores the label. The POST body
    is not authoritative — callers re-read `loadState()`/`loadHealth()` and the
    `render*` functions paint the new truth from `st`.

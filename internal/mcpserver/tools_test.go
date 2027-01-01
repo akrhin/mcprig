@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"reflect"
 	"strings"
@@ -260,16 +261,16 @@ func TestDescribeCommandsWithoutNamesHonoursMaxBytes(t *testing.T) {
 	if len(out) >= len(full) {
 		t.Fatalf("maxBytes не усекает: %d байт против полных %d", len(out), len(full))
 	}
-	// JSON режется структурно: ответ остаётся валидным документом, признак
-	// усечения — в самом документе (сырой срез ломал JSON).
 	if len(out) > cap {
 		t.Fatalf("ответ %d байт при maxBytes %d", len(out), cap)
 	}
-	var doc map[string]any
-	if err := json.Unmarshal([]byte(out), &doc); err != nil {
-		t.Fatalf("усечённый ответ перестал быть JSON: %v (%s)", err, out)
+	// Text-only ответ режется как текст: голова плюс маркер с полным дампом.
+	i := strings.Index(out, "\n[обрезано: ")
+	if i <= 0 || !strings.HasPrefix(full, out[:i]) {
+		t.Fatalf("срез не голова полного ответа: %q", out)
 	}
-	if _, ok := doc["_truncated"].(string); !ok {
-		t.Fatalf("ответ без признака усечения: %s", out)
+	mark := fmt.Sprintf("[обрезано: %d из %d байт, полный ответ — ", i, len(full))
+	if !strings.Contains(out[i:], mark) || !strings.HasSuffix(out, "]") {
+		t.Fatalf("маркер не назвал срез: %q", out[i:])
 	}
 }

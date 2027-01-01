@@ -179,8 +179,24 @@ problem exists. A machine with neither config nor registry MUST print the
 empty-install line followed by `итог: 0 проблем` and exit `0`; under `-json`
 empty sections MUST be `[]`, not `null`. `doctor` MUST read `MCPRIG_TLS_CERT`
 and `MCPRIG_TLS_KEY`: with both set (and `MCPRIG_PUBLIC_URL` unset) the
-effective OAuth redirect uses `https`, and with only one set it MUST report an
-explicit problem naming the missing variable.
+effective OAuth redirect uses `https`; with the pair it MUST load and validate
+the pair and probe the panel over `https` trusting that certificate with
+verification enabled: it dials loopback but verifies the certificate against the
+HTTPS hostname of `MCPRIG_PUBLIC_URL` when that URL is `https`, otherwise a
+non-wildcard `MCPRIG_HOST`, so a DNS-only SAN certificate for that name passes
+without disabling verification; a missing, mismatched, invalid or untrusted
+certificate is a problem and set listeners stay HTTP. Enabled servers with a configuration error MUST be
+reported as problems and counted separately (`пригодных N`); `sets/*/oauth.json`
+MUST be validated by the startup readability/format rules without writing or
+chmodding files or printing values, and a corrupt file MUST report only path/kind
+and a safe JSON-format category, never a raw decoder message or file value; the
+sandbox check MUST use the effective servers of the selected source (config,
+otherwise registry) and MUST fail only when an enabled server requires
+fail-closed bwrap (`onUnavailable=deny`/default), while disabled or
+fallback-allowed servers (`warn`/`allow`) produce a warning and exit `0`; a legacy record
+carrying only `token` MUST show as the active `legacy` key without rewriting the
+registry. The `MCPRIG_AUTH=off` warning MUST appear even when a password is
+configured, because `AUTH=off` wins.
 
 #### Scenario: Empty install is not a fault
 
@@ -194,8 +210,25 @@ explicit problem naming the missing variable.
 
 #### Scenario: A passwordless panel is a warning
 
-- **WHEN** `MCPRIG_AUTH=off` is set and no panel password exists
+- **WHEN** `MCPRIG_AUTH=off` is set, with or without a configured panel password
 - **THEN** doctor prints a warning line and still exits `0`
+
+#### Scenario: A TLS panel is probed over HTTPS
+
+- **WHEN** the configured TLS pair is valid and the panel serves it
+- **THEN** doctor verifies the panel's certificate against that pair and reports `/healthz 200`; an untrusted certificate or invalid pair is a problem
+
+#### Scenario: DNS-only SAN passes with the configured HTTPS host
+- **WHEN** the panel binds a wildcard address, `MCPRIG_PUBLIC_URL` is `https://panel.example.test`, and the certificate has only a DNS SAN for `panel.example.test`
+- **THEN** doctor dials loopback, verifies the name `panel.example.test` and passes; a foreign certificate still fails
+
+#### Scenario: Fallback bwrap is only a warning
+- **WHEN** bwrap is missing and the only bwrap servers are disabled or use `onUnavailable=warn`/`allow`
+- **THEN** doctor prints a sandbox warning and exits `0`; an enabled `onUnavailable=deny` server remains a problem and exits `1`
+
+#### Scenario: Corrupt OAuth store hides decoder values
+- **WHEN** `oauth.json` contains an invalid value that a JSON decoder would echo
+- **THEN** doctor reports only the file/kind and `неверный формат JSON`, and the value does not appear in the report
 
 #### Scenario: A TLS panel reports an https redirect
 
@@ -232,15 +265,25 @@ failed.
 - **WHEN** `-json` is set
 - **THEN** every set is one row of `{set, tools, ms, error}`
 
+#### Scenario: Direct URL tries anonymous access
+
+- **WHEN** `warm -url` is used without a token for an open set
+- **THEN** it connects without an Authorization header and warms the set
+
+#### Scenario: Explicit token file error and 401 hint
+
+- **WHEN** an explicit `-token-file` cannot be read, or a closed set answers `401`
+- **THEN** the unreadable file fails before connecting and a `401` names the token flags, `MCPRIG_TOKEN`, the token path and `mcprig init`
+
 ### Requirement: approve changed descriptors
 
 `approve` MUST approve a changed tool descriptor or, with `-skill`, a changed
-skill manifest, through the panel API; the panel MUST own the record as
-`approvedBy: "panel"`. It MUST accept one or more `server/tool` (`server/skill`)
-targets or `--all` with `-set` (default `main`). Exit MUST be `0` when
-everything asked for was approved, `1` when the panel refuses a target or the
-request fails, and `2` when `--all` and a list are combined or neither is
-given.
+skill manifest, through the panel API, owned as `approvedBy: "panel"`. It MUST
+accept one or more `server/tool` (`server/skill`) targets or `--all` with
+`-set` (default `main`). Exit MUST be `0` when all targets were approved, `1`
+on refusal, failure, or a non-empty `--skill` `reloadError` (approval stays
+recorded; tool approval unaffected), and `2` when `--all` and a list are
+combined or neither is given.
 
 #### Scenario: A changed tool is approved
 
@@ -262,13 +305,20 @@ given.
 - **WHEN** `--all` is given and no changed tool needs approval
 - **THEN** the command says there is nothing to approve and exits `0`
 
+#### Scenario: A skill reload failure is reported, not a false success
+
+- **WHEN** `approve --skill` gets a non-empty `reloadError` from `/api/sets/<id>/skills/approve`
+- **THEN** the command prints `панель <base>: /api/sets/<id>/skills/approve: одобрение записано, но набор не применил перезагрузку: <reloadError>` and exits `1` (the record stays in `skills.lock.json`, tool approval is unaffected); the `/skills/approve` request alone uses a 30 s HTTP client timeout while tool approval keeps the default 10 s client; a repeated approval gets `409` and exits `1`, and `--all` with nothing changed is `200` with an empty `approved` and exits `0`
+
 ### Requirement: status snapshot
 
 `status` MUST read the panel's public `/healthz` and then `/api/state`, and MUST
 add the tool count and last call from `/api/calls` best-effort: a failed calls
 request MUST NOT fail the command. A failed calls request MUST NOT be presented
 as zero: the `-json` row MUST carry `usageError`, and the table MUST print `—`
-for tools and `ошибка: <reason>` for the last call. It MUST accept `-panel`,
+for tools and `ошибка: <reason>` for the last call. An HTTP `200` `/api/calls`
+answer carrying `unreachable` or `errors` MUST be reported the same way, while
+an empty journal MUST NOT be an error. It MUST accept `-panel`,
 `-set`, `-json`, `-timeout` (default `10s`) and the panel credentials. Exit MUST
 be `0` when the panel answered and `1` when it did not — unreachable, `401`, or
 an unknown `-set`. A running set's `-json` row MUST also carry the runtime

@@ -169,8 +169,9 @@ type nestedRow struct {
 	Parent  string   `json:"parent"`
 	Depth   int      `json:"depth"`
 	Enabled bool     `json:"enabled"`
-	Healthy bool     `json:"healthy"`
+	Healthy *bool    `json:"healthy"`
 	Unknown bool     `json:"unknown"`
+	State   string   `json:"state"`
 	Error   string   `json:"error"`
 }
 
@@ -313,11 +314,11 @@ func TestNestedListServersChain(t *testing.T) {
 	// probe:true в развёрнутом дереве спрашивает здоровье детей.
 	rows = nestedRowsOf(t, call(t, cs, "list_servers", map[string]any{"server": "infra", "probe": true}))
 	on := nestedRowNamed(rows, "infra/on")
-	if on == nil || !on.Healthy || on.Unknown {
+	if on == nil || on.Healthy == nil || !*on.Healthy || on.Unknown || on.State != "ready" {
 		t.Fatalf("живой ребёнок не здоров: %+v", rows)
 	}
 	broken := nestedRowNamed(rows, "infra/bad")
-	if broken == nil || broken.Healthy || !strings.Contains(broken.Error, "битый конфиг") {
+	if broken == nil || broken.Healthy == nil || *broken.Healthy || broken.State != "error" || !strings.Contains(broken.Error, "битый конфиг") {
 		t.Fatalf("сломанный ребёнок не назван: %+v", rows)
 	}
 	if n := f.count("on"); n == 0 {
@@ -1026,7 +1027,7 @@ func TestNestedDeadSetUnhealthy(t *testing.T) {
 			continue
 		}
 		found = true
-		if r.Healthy || r.Error == "" {
+		if r.Healthy == nil || *r.Healthy || r.State != "error" || r.Error == "" {
 			t.Fatalf("мёртвый набор не назван больным: %+v", r)
 		}
 	}
@@ -1179,8 +1180,8 @@ func TestNestedDepthColdProbeFalse(t *testing.T) {
 	// Холодно: probe:false не пробует ни детей, ни листьев.
 	rows := nestedRowsOf(t, call(t, cs, "list_servers", map[string]any{"depth": 2, "probe": false}))
 	row := nestedRowNamed(rows, "infra")
-	if row == nil || !row.Healthy || !row.Unknown {
-		t.Fatalf("холодный probe:false: верхняя строка не healthy/unknown: %+v", rows)
+	if row == nil || row.Healthy != nil || !row.Unknown || row.State != "unknown" {
+		t.Fatalf("холодный probe:false: верхняя строка не healthy:null/unknown: %+v", rows)
 	}
 	if n := f.count("leaf"); n != 0 {
 		t.Fatalf("холодный probe:false поднял лист: %d диалов", n)
@@ -1193,8 +1194,8 @@ func TestNestedDepthColdProbeFalse(t *testing.T) {
 	}
 	rows = nestedRowsOf(t, call(t, cs, "list_servers", map[string]any{"depth": 2, "probe": false}))
 	child := nestedRowNamed(rows, "infra/nested2")
-	if child == nil || !child.Healthy || !child.Unknown {
-		t.Fatalf("прогретый probe:false: ребёнок не healthy/unknown: %+v", rows)
+	if child == nil || child.Healthy != nil || !child.Unknown || child.State != "unknown" {
+		t.Fatalf("прогретый probe:false: ребёнок не healthy:null/unknown: %+v", rows)
 	}
 	if nestedRowNamed(rows, "infra/nested2/leaf") != nil {
 		t.Fatalf("прогретый probe:false отдал внука: %+v", rows)

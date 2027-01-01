@@ -191,12 +191,18 @@ leaves the lexical order intact.
    characters, and each candidate as a `server/command` key whose description is
    a quoted string labelled as data, not instructions. A pick outside the pool is
    a refusal, not a new result. The call shares one 10 s budget with the dense
-   query, and a failed endpoint waits out the dense layer's pause (30 s,
-   doubling to 5 min) without touching the network.
+   query — `search.query_embed_timeout` and `search.rerank_timeout` bound them
+   to 4 s each by default — and a failed rerank endpoint waits out its own pause
+   (30 s, doubling to 5 min) without touching the network; a rerank timeout
+   opens no pause and the next search calls again.
 
-The response carries the result list with fused scores and the state of each
+The response carries the result list with honest scores and the state of each
 lane: `rerank` is `off`, `applied`, `unavailable` or `skipped`; `dense` is `off`,
-`applied`, `warming` or `unavailable`; `no_match` marks an empty list;
+`applied`, `warming`, `skipped` or `unavailable` (`skipped` when configured but
+the catalog is empty or `read_only` leaves no candidate); `score_kind` is `bm25`
+when only the lexical list ran (`score == score_raw`) or `rrf` when both lists
+were fused; rerank reorders only and never rewrites `score`, `score_raw` or
+`score_kind`; `no_match` marks an empty list;
 `unavailable` holds the servers whose catalog was not read (`search.go:77-101`).
 A configured-but-broken lane reports `unavailable` with a short reason in
 `dense_error` or `rerank_error`, so "configured and broken" is distinguishable
@@ -210,7 +216,7 @@ already computed.
 | per-server tool catalog | in memory, `e.cachedTools()` (`manager.go:284`) | `refresh: true`, reload, idle unload |
 | catalog vectors, in memory | `m.searchVecs` (`search.go:332-350`) | a fingerprint change: new tools or another endpoint/model |
 | catalog vectors, on disk | `vector_cache` (`vectorcache.go:26-103`) | the same fingerprint; old files are pruned |
-| HTTP client | one per process, 8 s timeout (`search.go:58-59`) | — |
+| HTTP client | one per process, 8 s transport timeout (`searchHTTP`); per-call budgets are `query_embed_timeout` and `rerank_timeout` (4 s each by default) | — |
 | response body | 4 MiB (`bodyLimit` `search.go:46`) | — |
 | embedding batch | 64 documents, sized by vector width (`search.go:36-37`, `467-476`) | — |
 
@@ -223,11 +229,15 @@ every search.
 A failed warm-up is not retried on every search. The reason is recorded, the
 layer reports `unavailable` inside the window, and the pause doubles from 30 s
 to a 5-minute cap (`denseRetryAfter`, `denseRetryCap` `search.go:47-53`,
-`retryGate.delay`). The deciding model uses the same pause: while it runs the
-answer says `unavailable` and no request is sent. Embeddings and rerank each
-repeat once on 429 or 5xx; a timeout or a broken answer is not repeated, because
-the repeat would only double the wait. The dense query and the deciding call
-share a 10 s budget (`searchBudget`); the lexical catalog is outside it. A vector
+`retryGate.delay`). The deciding model has its own pause with the same ladder:
+while a pause runs the answer says `unavailable` and no request is sent.
+Embeddings and rerank each repeat once on 429 or 5xx; a timeout or a broken
+answer is not repeated, because the repeat would only double the wait. A failed
+query embedding and a rerank timeout open no pause (the next search calls
+again); a failed rerank endpoint — network error, non-200 answer or unreadable
+JSON — opens the rerank pause. The dense query and the deciding call
+share a 10 s budget (`searchBudget`), bounded by `query_embed_timeout` and
+`rerank_timeout` (4 s each by default); the lexical catalog is outside it. A vector
 of the wrong width is refused rather than compared: a partial product would read
 as a plausible number (`cosine32` `search.go:626-643`).
 
@@ -334,8 +344,10 @@ What it does: an OpenAI-compatible `/embeddings`; the document text is
 `name + server + description` (`search.go:486-491`); batches are sized by vector
 width (`search.go:467-476`, `564-591`); the catalog cache is
 `vectors-<16 hex chars>.gob` (`vectorcache.go:12-49`); a failed warm-up backs off from
-30 s, doubling to 5 min (`search.go:47-53`, `500-517`); any failure is fail-open
-with `dense: "unavailable"`.
+30 s, doubling to 5 min (`search.go:47-53`, `500-517`); the synchronous query
+embedding is bounded by `search.query_embed_timeout` (4 s by default); any
+failure is fail-open with `dense: "unavailable"` (or `skipped` when the catalog
+or filtered pool is empty), and a failed query embedding opens no pause.
 
 Defects:
 
@@ -356,8 +368,9 @@ Defects:
   (k = 60).*
 - **The score field mixes two scales.** `hitOf` writes a cosine or a BM25 value
   into the same `score` (`search.go:280-288`).
-  *Fixed (2026-11-24, `112d8d0`): `score` is the fused value, and `score_kind`
-  with `score_raw` name the original scale.*
+  *Fixed (2026-11-24, `112d8d0`, later refined): `score_kind` is `bm25` for a
+  pure lexical score (`score == score_raw`) or `rrf` for fusion, and
+  `score_raw` names the original scale; rerank never rewrites scores.*
 - **There is no "nothing matched" threshold.** Lexical drops only non-positive
   scores (`search.go:189-191`), dense returns every tool with a cosine
   (`search.go:530-557`), and an empty pool is an empty list
@@ -371,16 +384,20 @@ Defects:
 
 What it does: the prompt is `Task:` plus each candidate as a `server/command` key
 whose description is a quoted 220-character snippet labelled as data, with the
-task text capped at 2000 characters; one POST with an 8-second timeout, repeated
-only on 429/5xx; the pick is validated against the pool. The call shares a 10 s
-budget with the dense query.
+task text capped at 2000 characters; one POST bounded by
+`search.rerank_timeout` (4 s by default), repeated only on 429/5xx; a timeout
+opens no pause; the pick is validated against the pool and only reorders it,
+leaving `score`, `score_raw` and `score_kind` untouched. The call shares a 10 s
+budget with the dense query (`search.query_embed_timeout` defaults to 4 s).
 
 Defects:
 
 - **No breaker, unlike dense.** A dead deciding model makes every search pay
   8–16 s before the lexical fallback.
-  *Fixed (2026-11-24, `112d8d0`): the deciding model shares the dense layer's
-  pause (30 s, doubled to 5 min) and `rerank_ms` reports each call's duration.*
+  *Fixed (2026-11-24, `112d8d0`): the deciding model has its own pause (30 s,
+  doubled to 5 min) and `rerank_ms` reports each call's duration. Later fix:
+  the call is bounded by `rerank_timeout` (4 s by default), and a timeout opens
+  no pause — the next search tries again.*
 - **Cost is not in the artefacts.** The run row's `cost` is the agent model's
   token cost (`bench.py:1978`); the deciding-model call is not priced.
 - **Downstream descriptions enter the prompt unseparated.** Each line is

@@ -38,6 +38,8 @@ if (!BASE) {
   process.exit(2);
 }
 const LOGIN_BASE = String(process.env.ACC_LOGIN_BASE || "").replace(/\/+$/, "");
+const LOGIN_PASSWORD = process.env.ACC_LOGIN_PASSWORD || process.env.E2E_PASSWORD || process.env.MCPRIG_PASSWORD || "";
+const LOGIN_USER = process.env.ACC_LOGIN_USER || "admin";
 if (!LOGIN_BASE) {
   console.error("gui-phase4.cjs: задайте ACC_LOGIN_BASE=http://127.0.0.1:<порт парольной панели> (GET /login должен отдавать форму входа)");
   process.exit(2);
@@ -1385,6 +1387,165 @@ async function prefsSnapshot(page) {
       assert(!fails.length, `${fails.length} провалов: ` + fails.slice(0, 6).join(" | ") + (fails.length > 6 ? ` | +${fails.length - 6}` : ""));
       return `${combos.length} комбинаций /login (EN/RU × dark/light × 1280/375), цели >=44 px`;
     });
+
+    await step("P6R4-PW1 прямой адрес без сессии ведёт на /login, query и hash ждут входа", async () => {
+      const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+      const p = watchPage(await ctx.newPage(), "PW1");
+      try {
+        await p.goto(`${LOGIN_BASE}/?p6q=1#/vars`, { waitUntil: "domcontentloaded" });
+        await waitFor(async () => {
+          const u = new URL(p.url());
+          return u.pathname === "/login";
+        }, "редирект на /login", 8000);
+        const info = await p.evaluate(() => {
+          const f = document.querySelector("#login-form");
+          const next = f && f.elements ? f.elements.next : null;
+          const r = document.documentElement;
+          const pass = document.querySelector("#password");
+          const btn = f && f.querySelector('button[type="submit"]');
+          const pr = pass ? pass.getBoundingClientRect() : null;
+          const br = btn ? btn.getBoundingClientRect() : null;
+          return {
+            form: !!f, pass: !!pass, next: next ? next.value : "",
+            search: location.search, sw: r.scrollWidth, cw: r.clientWidth,
+            passVisible: !!pass && pass.getClientRects().length > 0 && pr.width > 0,
+            btnVisible: !!btn && btn.getClientRects().length > 0 && br.width >= 44 && br.height >= 44
+          };
+        });
+        assert(info.form && info.pass, "нет формы входа на /login");
+        assert(info.search.indexOf("next=") >= 0, "в адресе /login нет next: " + info.search);
+        assert(info.next.indexOf("/?p6q=1") === 0, "скрытый next не сохранил query: " + info.next);
+        assert(info.sw <= info.cw + 1, `мобильный /login overflow ${info.sw}/${info.cw}`);
+        assert(info.passVisible && info.btnVisible, "поле пароля или кнопка входа не видны/меньше 44px");
+        return "редирект /login?next=…, query в next, 390px без overflow";
+      } finally {
+        await ctx.close();
+      }
+    });
+
+    if (!LOGIN_PASSWORD) {
+      console.log("skip P6R4-PW2 вход/выход/BFCache (ACC_LOGIN_PASSWORD не задан)");
+    } else {
+      await step("P6R4-PW2 вход с deep link, выход чистит DOM/секрет, назад не показывает панель, cookie отклонена", async () => {
+        const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+        const p = watchPage(await ctx.newPage(), "PW2");
+        let sid = "";
+        try {
+          await p.goto(`${LOGIN_BASE}/?p6q=1#/vars`, { waitUntil: "domcontentloaded" });
+          await waitFor(async () => new URL(p.url()).pathname === "/login", "редирект на /login", 8000);
+          if (await p.isVisible("#user").catch(() => false)) { await p.fill("#user", LOGIN_USER); }
+          await p.fill("#password", LOGIN_PASSWORD);
+          await p.click('#login-form button[type="submit"]');
+          await waitFor(async () => {
+            const u = new URL(p.url());
+            return u.pathname !== "/login" && u.hash === "#/vars";
+          }, "после входа нет deep link: " + p.url(), 10000);
+          const landed = await p.evaluate(() => ({ query: location.search, hash: location.hash }));
+          assert(landed.query === "?p6q=1", "query не пережил вход: " + landed.query);
+          assert(landed.hash === "#/vars", "hash не пережил вход: " + landed.hash);
+          await p.waitForSelector("#vars-h", { state: "visible", timeout: 8000 });
+
+          const name = "p6auth" + Date.now().toString(36);
+          const cr = await api(p, "/api/sets", { method: "POST", body: JSON.stringify({ name }) });
+          assert(cr.status === 200 || cr.status === 201, "POST /api/sets: " + cr.status + " " + JSON.stringify(cr.body).slice(0, 120));
+          const stv = await api(p, "/api/state");
+          const set = (stv.body.sets || []).find(x => x.name === name || x.id === name);
+          assert(!!set, "набор " + name + " не появился в /api/state");
+          sid = set.id;
+          await p.goto(`${LOGIN_BASE}/#/set/${encodeURIComponent(sid)}/keys`, { waitUntil: "domcontentloaded" });
+          await p.waitForSelector("#key-form", { state: "visible", timeout: 8000 });
+          await p.fill("#key-label", "cached-key");
+          await p.click('#key-form button[type="submit"]');
+          const token = await waitFor(async () => {
+            const t = ((await p.textContent("#new-key").catch(() => "")) || "").trim();
+            return t && t !== "—" && t.length >= 8 ? t : null;
+          }, "токен ключа не показан", 15000);
+          assert(await p.isVisible("#logout"), "кнопка выхода не видна в password-режиме");
+          const oldCookies = await ctx.cookies();
+          const oldCookie = oldCookies.map(c => c.name + "=" + c.value).join("; ");
+          await p.click("#logout");
+          await waitFor(async () => new URL(p.url()).pathname === "/login", "после выхода нет /login: " + p.url(), 8000);
+          const out = await p.evaluate(() => ({
+            form: !!document.querySelector("#login-form"),
+            body: document.body.innerText || "",
+            panel: !!document.querySelector("#host-h") || !!document.querySelector("#set-name")
+          }));
+          assert(out.form, "после выхода нет формы входа");
+          assert(!out.panel && out.body.indexOf(token) < 0, "после выхода в DOM осталась панель или токен");
+          const leftCookies = await ctx.cookies();
+          assert(!leftCookies.some(c => oldCookies.some(o => o.name === c.name && o.value === c.value)), "cookie сессии осталась в браузере после выхода");
+          // Старую cookie проверяем вне страницы: /login закрыт CSP default-src 'none' и fetch из DOM запрещён.
+          const deniedResp = await fetch(`${LOGIN_BASE}/api/state`, { headers: { Accept: "application/json", Cookie: oldCookie } });
+          const denied = { status: deniedResp.status, text: await deniedResp.text() };
+          assert(denied.status === 401, "старая cookie принята после выхода: HTTP " + denied.status + " " + denied.text.slice(0, 80));
+
+          await p.goBack({ waitUntil: "domcontentloaded" }).catch(() => {});
+          await p.waitForTimeout(400);
+          const back = await p.evaluate(() => {
+            const b = document.body ? document.body.innerText || "" : "";
+            return {
+              href: location.href,
+              form: !!document.querySelector("#login-form"),
+              expired: !!document.querySelector("#session-expired"),
+              panel: !!document.querySelector("#host-h") || !!document.querySelector("#set-name") || !!document.querySelector("#pnav"),
+              leak: b.indexOf("cached-key") >= 0 || !!document.querySelector("#new-key") && document.querySelector("#new-key").textContent.length > 0
+            };
+          });
+          assert(!back.panel && !back.leak, "назад показал панель/секрет: " + JSON.stringify({ href: back.href, panel: back.panel, leak: back.leak }));
+          assert(back.form || back.expired, "назад не показал вход/истёкшую сессию: " + back.href);
+
+          // Уборка: после выхода cookie нет — входим снова и удаляем тестовый набор.
+          if (!(await p.isVisible("#login-form").catch(() => false))) {
+            await p.goto(`${LOGIN_BASE}/login?next=%2F`, { waitUntil: "domcontentloaded" });
+          }
+          if (await p.isVisible("#user").catch(() => false)) { await p.fill("#user", LOGIN_USER); }
+          await p.fill("#password", LOGIN_PASSWORD);
+          await p.click('#login-form button[type="submit"]');
+          await waitFor(async () => new URL(p.url()).pathname !== "/login", "повторный вход для уборки", 10000);
+          const del = await api(p, "/api/sets/" + encodeURIComponent(sid), { method: "DELETE" });
+          assert(del.status === 200 || del.status === 204, "уборка набора: HTTP " + del.status);
+          sid = "";
+
+          // Мобильная password-панель: выход виден, горизонтального overflow нет.
+          const mctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+          const mp = watchPage(await mctx.newPage(), "PW2-mobile");
+          try {
+            await mp.goto(`${LOGIN_BASE}/login?lang=ru&theme=dark`, { waitUntil: "domcontentloaded" });
+            if (await mp.isVisible("#user").catch(() => false)) { await mp.fill("#user", LOGIN_USER); }
+            await mp.fill("#password", LOGIN_PASSWORD);
+            await mp.click('#login-form button[type="submit"]');
+            await mp.waitForSelector("#host-h", { state: "visible", timeout: 8000 });
+            const m = await mp.evaluate(() => {
+              const btn = document.querySelector("#logout");
+              const r = btn ? btn.getBoundingClientRect() : null;
+              return {
+                sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth,
+                logout: !!btn && btn.getClientRects().length > 0 && r.width > 0 && !btn.hidden,
+                logoutAuth: document.documentElement.getAttribute("data-auth") || ""
+              };
+            });
+            assert(m.sw <= m.cw + 1, `мобильная password-панель overflow ${m.sw}/${m.cw}`);
+            assert(m.logout, "кнопка выхода не видна на 390 в password-режиме");
+          } finally {
+            await mctx.close();
+          }
+          return "deep link query+hash, токен вычищен, /api/state 401, назад без панели; 390px logout виден";
+        } finally {
+          if (sid) {
+            try {
+              if (await p.isVisible("#login-form").catch(() => false)) {
+                if (await p.isVisible("#user").catch(() => false)) { await p.fill("#user", LOGIN_USER); }
+                await p.fill("#password", LOGIN_PASSWORD);
+                await p.click('#login-form button[type="submit"]');
+                await waitFor(async () => new URL(p.url()).pathname !== "/login", "уборка после сбоя", 8000);
+              }
+              await api(p, "/api/sets/" + encodeURIComponent(sid), { method: "DELETE" });
+            } catch (e) { console.log("cleanup p6auth: " + e.message); }
+          }
+          await ctx.close();
+        }
+      });
+    }
 
     await step("C1 копирование без navigator.clipboard: copy event, индикатор copied, текст = #endpoint", async () => {
       const cctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });

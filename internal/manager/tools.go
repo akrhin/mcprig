@@ -78,7 +78,7 @@ func (m *Manager) apiSetToolsApprove(req *request) error {
 	approved := make([]string, 0, 8)
 	// Автор записи — всегда панель: CLI одобряет тем же маршрутом, и поле by
 	// в теле не принимается, иначе одобрение выдаёт себя за чужое.
-	err := toollock.Update(path, func(lock *toollock.File) bool {
+	err := toollock.UpdateContext(req.r.Context(), path, func(lock *toollock.File) bool {
 		dirty := false
 		for key, entry := range lock.Tools {
 			server, tool := toollock.Split(key)

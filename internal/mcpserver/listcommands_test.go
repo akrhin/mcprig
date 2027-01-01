@@ -135,15 +135,14 @@ func TestListCommandsTruncatesHugeCatalog(t *testing.T) {
 		t.Fatalf("без maxBytes каталог обрезан")
 	}
 
-	// Обрезанный каталог остаётся JSON: маркер — элемент внутри документа,
-	// а не строка поверх него.
+	// Text-only каталог режется как текст: голова плюс маркер, полный — в файле.
 	text := resultText(t, call(t, cs, "list_commands", map[string]any{"server": "wide", "maxBytes": 2000}))
-	var cut []any
-	if err := json.Unmarshal([]byte(text), &cut); err != nil {
-		t.Fatalf("усечённый каталог перестал быть JSON: %v", err)
+	if len(text) > 2000 {
+		t.Fatalf("ответ %d байт при maxBytes 2000", len(text))
 	}
-	if len(cut) >= 40 {
-		t.Fatalf("каталог не урезан: %d элементов", len(cut))
+	i := strings.Index(text, "\n[обрезано: ")
+	if i <= 0 || !strings.HasPrefix(whole, text[:i]) {
+		t.Fatalf("усечённый каталог не голова полного: %q", text)
 	}
 	path := dumpPath(t, text)
 	data, err := os.ReadFile(path)
@@ -155,10 +154,231 @@ func TestListCommandsTruncatesHugeCatalog(t *testing.T) {
 	}
 
 	// describe_commands takes the same cap.
+	fullDesc := resultText(t, call(t, cs, "describe_commands", map[string]any{
+		"server": "wide", "command_names": []string{"tool-00", "tool-01"},
+	}))
+	if len(fullDesc) <= 100 || !strings.Contains(fullDesc, "tool-00") || !strings.Contains(fullDesc, "tool-01") {
+		t.Fatalf("полный describe_commands неожиданный: %d байт %q", len(fullDesc), fullDesc)
+	}
 	described := resultText(t, call(t, cs, "describe_commands", map[string]any{
 		"server": "wide", "command_names": []string{"tool-00", "tool-01"}, "maxBytes": 100,
 	}))
-	if !strings.Contains(described, "[обрезано: 100 из ") {
-		t.Fatalf("describe_commands не режет: %q", described)
+	i = strings.Index(described, "\n[обрезано: ")
+	if i < 0 || !strings.HasSuffix(described, "]") {
+		t.Fatalf("describe_commands без маркера: %q", described)
+	}
+	head, marker := described[:i], described[i+1:]
+	if !strings.HasPrefix(fullDesc, head) {
+		t.Fatalf("голова describe_commands не префикс полного: %q", head)
+	}
+	path = dumpPath(t, described)
+	token := ownerPartsFile(t, path)
+	wantMarker := fmt.Sprintf("[обрезано: %d из %d байт, полный ответ — %s?t=%s]", len(head), len(fullDesc), path, token)
+	if marker != wantMarker {
+		t.Fatalf("маркер describe_commands:\n got %q\nwant %q", marker, wantMarker)
+	}
+	if len(marker) > 100 {
+		if len(head) != 0 {
+			t.Fatalf("микро-лимит 100: маркер %d байт, но голова %d байт", len(marker), len(head))
+		}
+	} else if len(described) > 100 {
+		t.Fatalf("ответ %d байт при maxBytes 100 (маркер %d)", len(described), len(marker))
+	}
+	data, err = os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("дамп describe_commands: %v", err)
+	}
+	if string(data) != fullDesc {
+		t.Fatalf("дамп describe_commands %d байт != полный %d", len(data), len(fullDesc))
+	}
+	if !strings.Contains(string(data), "tool-00") || !strings.Contains(string(data), "tool-01") {
+		t.Fatalf("в дампе нет имён инструментов фикстуры")
+	}
+}
+
+// richUpstream — in-memory сервер с аннотациями и схемой входа; secret, если
+// задан, попадает в описание схемы и заголовок аннотаций.
+func richUpstream(ctx context.Context, secret string) (*mcp.ClientSession, error) {
+	title := "Lookup tool"
+	cityDesc := "city to look up"
+	cityDefault := "msk"
+	if secret != "" {
+		title = "annotations " + secret
+		cityDesc = "city for " + secret
+		cityDefault = secret
+	}
+	s := mcp.NewServer(&mcp.Implementation{Name: "rich", Version: "test"}, nil)
+	s.AddTool(&mcp.Tool{
+		Name:        "lookup",
+		Description: "find a thing",
+		InputSchema: objectSchema(map[string]any{
+			"city":  map[string]any{"type": "string", "description": cityDesc, "default": cityDefault},
+			"count": map[string]any{"type": "integer", "default": 42},
+		}, "city"),
+		Annotations: &mcp.ToolAnnotations{Title: title},
+	}, func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "ok"}}}, nil
+	})
+	st, ct := mcp.NewInMemoryTransports()
+	if _, err := s.Connect(ctx, st, nil); err != nil {
+		return nil, err
+	}
+	return mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "test"}, nil).Connect(ctx, ct, nil)
+}
+
+func richManager(t *testing.T, secret string) *Manager {
+	t.Helper()
+	srv := stdio("rich")
+	if secret != "" {
+		srv.Env = map[string]string{"API_TOKEN": secret}
+	}
+	m := New(&config.Config{Servers: []*config.Server{srv}}, "test", nil)
+	m.dial = func(ctx context.Context, _ *config.Server) (*mcp.ClientSession, error) {
+		return richUpstream(ctx, secret)
+	}
+	t.Cleanup(func() { _ = m.Close() })
+	return m
+}
+
+func cmdEntries(t *testing.T, res *mcp.CallToolResult) []map[string]json.RawMessage {
+	t.Helper()
+	if res.IsError {
+		t.Fatalf("list_commands: %s", resultText(t, res))
+	}
+	var out []map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(resultText(t, res)), &out); err != nil {
+		t.Fatalf("каталог не JSON: %v", err)
+	}
+	return out
+}
+
+// detail не указан — прежний компактный список с annotations и без
+// inputSchema; явный full — с inputSchema; brief/names не меняются; потолок
+// MCPRIG_LIST_DETAIL_MAX срезает схему.
+func TestListCommandsAnnotationsAndFullSchema(t *testing.T) {
+	m := richManager(t, "")
+	cs := clientFor(t, m.Server())
+
+	compact := cmdEntries(t, call(t, cs, "list_commands", map[string]any{"server": "rich"}))
+	if len(compact) != 1 {
+		t.Fatalf("ожидалась одна команда: %v", compact)
+	}
+	if _, ok := compact[0]["annotations"]; !ok {
+		t.Fatalf("по умолчанию нет annotations: %v", compact[0])
+	}
+	if _, ok := compact[0]["inputSchema"]; ok {
+		t.Fatalf("по умолчанию inputSchema протёк: %v", compact[0])
+	}
+
+	full := cmdEntries(t, call(t, cs, "list_commands", map[string]any{"server": "rich", "detail": "full"}))
+	if len(full) != 1 {
+		t.Fatalf("full: %v", full)
+	}
+	if _, ok := full[0]["annotations"]; !ok {
+		t.Fatalf("full без annotations: %v", full[0])
+	}
+	raw, ok := full[0]["inputSchema"]
+	if !ok {
+		t.Fatalf("full без inputSchema: %v", full[0])
+	}
+	var schema struct {
+		Type       string         `json:"type"`
+		Properties map[string]any `json:"properties"`
+		Required   []string       `json:"required"`
+	}
+	if err := json.Unmarshal(raw, &schema); err != nil {
+		t.Fatalf("inputSchema не JSON: %v (%s)", err, raw)
+	}
+	if schema.Type != "object" || len(schema.Properties) != 2 || len(schema.Required) != 1 || schema.Required[0] != "city" {
+		t.Fatalf("inputSchema потеряла структуру: %s", raw)
+	}
+	var ann struct {
+		Title string `json:"title"`
+	}
+	if err := json.Unmarshal(full[0]["annotations"], &ann); err != nil || ann.Title != "Lookup tool" {
+		t.Fatalf("annotations: %v (%s)", err, full[0]["annotations"])
+	}
+
+	brief := cmdEntries(t, call(t, cs, "list_commands", map[string]any{"server": "rich", "detail": "brief"}))
+	if _, ok := brief[0]["inputSchema"]; ok {
+		t.Fatalf("brief получил inputSchema: %v", brief[0])
+	}
+	if _, ok := brief[0]["annotations"]; !ok {
+		t.Fatalf("brief потерял ключ annotations: %v", brief[0])
+	}
+	var names []string
+	if err := json.Unmarshal([]byte(resultText(t, call(t, cs, "list_commands", map[string]any{"server": "rich", "detail": "names"}))), &names); err != nil || len(names) != 1 || names[0] != "lookup" {
+		t.Fatalf("names: %v (%v)", names, err)
+	}
+
+	// Ветка servers: без detail схема не течёт, с явным full — приходит.
+	many := call(t, cs, "list_commands", map[string]any{"servers": []string{"rich"}})
+	var compactMap map[string][]map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(resultText(t, many)), &compactMap); err != nil {
+		t.Fatalf("servers: %v", err)
+	}
+	if _, ok := compactMap["rich"][0]["inputSchema"]; ok {
+		t.Fatalf("servers без detail вернул inputSchema: %v", compactMap["rich"][0])
+	}
+	if _, ok := compactMap["rich"][0]["annotations"]; !ok {
+		t.Fatalf("servers без detail потерял annotations: %v", compactMap["rich"][0])
+	}
+	fullMany := call(t, cs, "list_commands", map[string]any{"servers": []string{"rich"}, "detail": "full"})
+	var fullMap map[string][]map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(resultText(t, fullMany)), &fullMap); err != nil {
+		t.Fatalf("servers full: %v", err)
+	}
+	if _, ok := fullMap["rich"][0]["inputSchema"]; !ok {
+		t.Fatalf("servers full без inputSchema: %v", fullMap["rich"][0])
+	}
+
+	// Потолок brief срезает явный full: схема не течёт.
+	t.Setenv("MCPRIG_LIST_DETAIL_MAX", "brief")
+	capped := cmdEntries(t, call(t, cs, "list_commands", map[string]any{"server": "rich", "detail": "full"}))
+	if _, ok := capped[0]["inputSchema"]; ok {
+		t.Fatalf("потолок brief пропустил inputSchema: %v", capped[0])
+	}
+	if _, ok := capped[0]["annotations"]; !ok {
+		t.Fatalf("потолок brief потерял annotations: %v", capped[0])
+	}
+}
+
+// Секреты в inputSchema и annotations.title маскируются в commandListWithSchema до
+// упаковки: metadata_scrub.go не трогали, но list_commands их не отдаёт.
+func TestListCommandsFullMasksSchemaAndAnnotationSecrets(t *testing.T) {
+	const secret = "schema-mask-value-9f2c"
+	m := richManager(t, secret)
+	cs := clientFor(t, m.Server())
+
+	text := resultText(t, call(t, cs, "list_commands", map[string]any{"server": "rich", "detail": "full"}))
+	if strings.Contains(text, secret) {
+		t.Fatalf("секрет утёк в list_commands: %s", text)
+	}
+	if !strings.Contains(text, "***") {
+		t.Fatalf("нет маски: %s", text)
+	}
+	var entries []struct {
+		InputSchema map[string]any `json:"inputSchema"`
+		Annotations struct {
+			Title string `json:"title"`
+		} `json:"annotations"`
+	}
+	if err := json.Unmarshal([]byte(text), &entries); err != nil {
+		t.Fatalf("ответ не JSON: %v (%s)", err, text)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("записей %d", len(entries))
+	}
+	props, _ := entries[0].InputSchema["properties"].(map[string]any)
+	city, _ := props["city"].(map[string]any)
+	if city["type"] != "string" || city["default"] != "***" {
+		t.Fatalf("схема не замаскирована: %#v", props["city"])
+	}
+	count, _ := props["count"].(map[string]any)
+	if count["default"] != float64(42) {
+		t.Fatalf("числовой default испорчен: %#v", props["count"])
+	}
+	if !strings.Contains(entries[0].Annotations.Title, "***") {
+		t.Fatalf("annotations.title не замаскирован: %q", entries[0].Annotations.Title)
 	}
 }

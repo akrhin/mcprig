@@ -21,7 +21,12 @@ var secretNameTokens = map[string]bool{
 	"PASSWORDS":     true,
 	"PASSWD":        true,
 	"PASS":          true,
+	"PASSPHRASE":    true,
+	"PASSPHRASES":   true,
+	"PASSCODE":      true,
+	"PASSCODES":     true,
 	"PWD":           true,
+	"PW":            true,
 	"CREDENTIAL":    true,
 	"CREDENTIALS":   true,
 	"APIKEY":        true,
@@ -31,10 +36,28 @@ var secretNameTokens = map[string]bool{
 	"KEY":           true,
 }
 
-// secretNameSuffixes ловит склеенные ALL-CAPS имена вроде PGPASSWORD, где
-// токенизатор не видит границы слова. Только однозначные длинные хвосты:
-// KEY не входит, иначе «monkey» стал бы секретом.
-var secretNameSuffixes = []string{"PASSWORD", "PASSWORDS", "PASSWD"}
+// secretNameSuffixes ловит склеенные ALL-CAPS имена вроде PGPASSWORD и
+// DBPASS, где токенизатор не видит границы слова. KEY не входит, иначе
+// «monkey» стал бы секретом.
+var secretNameSuffixes = []string{
+	"PASSWORD", "PASSWORDS", "PASSWD",
+	"PASSPHRASE", "PASSPHRASES", "PASSCODE", "PASSCODES",
+	"CREDENTIALS", "CREDENTIAL",
+	"SECRETS", "SECRET",
+	"TOKENS", "TOKEN",
+	"PWD", "PW",
+	"PASS",
+}
+
+// secretNameSuffixExceptions — слова, которые лишь оканчиваются на суффикс:
+// «compass» не пароль, хотя заканчивается на PASS.
+var secretNameSuffixExceptions = map[string]bool{
+	"COMPASS":  true,
+	"BYPASS":   true,
+	"SURPASS":  true,
+	"TRESPASS": true,
+	"WINDPASS": true,
+}
 
 // IsSecretName сообщает, обещает ли имя поля секрет. Прокси маскирует
 // непустое строковое значение под таким именем, даже когда самого значения
@@ -46,6 +69,9 @@ func IsSecretName(name string) bool {
 		}
 	}
 	up := strings.ToUpper(name)
+	if secretNameSuffixExceptions[up] {
+		return false
+	}
 	for _, suffix := range secretNameSuffixes {
 		if len(up) > len(suffix) && strings.HasSuffix(up, suffix) {
 			return true
@@ -120,7 +146,7 @@ func highEntropyValue(value string) bool {
 	if strings.Contains(value, "://") || strings.ContainsAny(value, `/\`) {
 		return false
 	}
-	if net.ParseIP(value) != nil || isHostPort(value) || isHostname(value) {
+	if net.ParseIP(value) != nil || isHostPort(value) || isHostname(value) || isUUID(value) {
 		return false
 	}
 	var letter, digit bool
@@ -171,12 +197,60 @@ func isHostname(value string) bool {
 	return true
 }
 
+// isJWT узнаёт три base64url-сегмента JWT через точку: первый начинается с
+// "eyJ" (base64url от `{"`) и не короче 12 символов. isHostname видит такую
+// строку как DNS-имя, поэтому проверка идёт до него.
+func isJWT(value string) bool {
+	parts := strings.Split(value, ".")
+	if len(parts) != 3 {
+		return false
+	}
+	for _, part := range parts {
+		if part == "" {
+			return false
+		}
+		for _, r := range part {
+			if !isBase64URLRune(r) {
+				return false
+			}
+		}
+	}
+	return len(parts[0]) >= 12 && strings.HasPrefix(parts[0], "eyJ")
+}
+
+func isBase64URLRune(r rune) bool {
+	return 'A' <= r && r <= 'Z' || 'a' <= r && r <= 'z' || '0' <= r && r <= '9' || r == '-' || r == '_'
+}
+
 func isHex(value string) bool {
 	for _, r := range value {
-		if ('0' <= r && r <= '9') || ('a' <= r && r <= 'f') || ('A' <= r && r <= 'F') {
+		if !isHexRune(r) {
+			return false
+		}
+	}
+	return true
+}
+
+func isHexRune(r rune) bool {
+	return ('0' <= r && r <= '9') || ('a' <= r && r <= 'f') || ('A' <= r && r <= 'F')
+}
+
+// isUUID узнаёт форму 8-4-4-4-12 hex с дефисами: под несекретным именем это
+// идентификатор, а не токен, даже если длина и энтропия похожи на секрет.
+func isUUID(value string) bool {
+	if len(value) != 36 {
+		return false
+	}
+	for i, r := range value {
+		if i == 8 || i == 13 || i == 18 || i == 23 {
+			if r != '-' {
+				return false
+			}
 			continue
 		}
-		return false
+		if !isHexRune(r) {
+			return false
+		}
 	}
 	return true
 }

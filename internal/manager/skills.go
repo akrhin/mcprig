@@ -2,6 +2,7 @@ package manager
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -16,6 +17,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
@@ -41,6 +43,13 @@ const (
 	skillCopiesDir     = "skills-downstream"
 	skillCopyMarkerExt = ".mcprig.json"
 )
+
+// approveReloadBudget — сколько approve ждёт подтверждения reload: reloadBudget
+// (3 с) на ack процесса плюс 7 с запаса на захват замка набора (конкурентный
+// start/stop/restart) и запись servers.json/reload.request с fsync под нагрузкой,
+// чтобы внутренний reloadBudget не срезался внешним таймером. Это всё ещё в 3
+// раза меньше клиентского таймаута CLI 30 с. Шов для тестов.
+var approveReloadBudget = reloadBudget + 7*time.Second
 
 // skillView — запись карантина скиллов набора. ApprovedHash — одобренный
 // манифест (entry.Hash, всегда); Hash — что набор видел в последний раз: при
@@ -377,7 +386,7 @@ func (m *Manager) apiSetSkillsApprove(req *request) error {
 	approved := make([]string, 0, 8)
 	// Автор записи — всегда панель: CLI одобряет тем же маршрутом, и поле by
 	// в теле не принимается, иначе одобрение выдаёт себя за чужое.
-	err := toollock.UpdateSkills(path, func(lock *toollock.SkillFile) bool {
+	err := toollock.UpdateSkillsContext(req.r.Context(), path, func(lock *toollock.SkillFile) bool {
 		dirty := false
 		for key, entry := range lock.Skills {
 			server, skill := toollock.Split(key)
@@ -397,15 +406,19 @@ func (m *Manager) apiSetSkillsApprove(req *request) error {
 	if err != nil {
 		return m.scrubServerError("запись skills.lock.json", err, m.setSecrets(set))
 	}
-	// Одобренный манифест должен дойти до запущенного набора: он перечитает
-	// каталог и разошлёт клиентам list_changed. Ответ панели reload не ждёт.
-	if len(approved) > 0 {
-		m.skillReloader.trigger(id)
-	}
 	if !in.All && len(approved) == 0 {
 		return conflict("нечего одобрять: " + in.Server + "/" + in.Skill + " не менялся или неизвестен")
 	}
 	sort.Strings(approved)
+	// Одобренный манифест должен дойти до запущенного набора: он перечитает
+	// каталог и разошлёт клиентам list_changed. Ответ панели ждёт подтверждения
+	// перезагрузки: запись уже сделана, поэтому отказ набора — reloadError.
+	reloadErr := ""
+	if len(approved) > 0 {
+		if _, errText := m.skillReloadResult(req.r.Context(), set); errText != "" {
+			reloadErr = errText
+		}
+	}
 	// Ответ — фактическое состояние файла после записи: процесс набора мог
 	// успеть заметить новое изменение, и тогда «одобрено» было бы неправдой.
 	if len(approved) > 0 {
@@ -418,7 +431,11 @@ func (m *Manager) apiSetSkillsApprove(req *request) error {
 		}
 		approved = kept
 	}
-	writeJSON(req.w, http.StatusOK, map[string]any{"approved": approved})
+	resp := map[string]any{"approved": approved}
+	if reloadErr != "" {
+		resp["reloadError"] = reloadErr
+	}
+	writeJSON(req.w, http.StatusOK, resp)
 	return nil
 }
 
@@ -554,6 +571,11 @@ func buildSkillFiles(name, description, body string, resources []skillFileIn) (m
 	doc := "---\nname: " + name + "\ndescription: " + strconv.Quote(description) + "\n---\n" + body
 	files := map[string][]byte{skillDocName: []byte(doc)}
 	total := int64(len(doc))
+	// Лимит проверяется до цикла ресурсов: документ без ресурсов иначе
+	// записывался, хотя загрузчик отверг бы такой скилл.
+	if total > skillMaxTotalSize {
+		return nil, fmt.Errorf("размер скилла %d байт превышает %d", total, skillMaxTotalSize)
+	}
 	for _, r := range resources {
 		rel, err := skillResourcePath(r.Path)
 		if err != nil {
@@ -571,6 +593,24 @@ func buildSkillFiles(name, description, body string, resources []skillFileIn) (m
 			return nil, fmt.Errorf("размер скилла %d байт превышает %d", total, skillMaxTotalSize)
 		}
 		files[rel] = data
+	}
+	paths := make([]string, 0, len(files))
+	for rel := range files {
+		paths = append(paths, rel)
+	}
+	sort.Strings(paths)
+	for _, rel := range paths {
+		for i := strings.IndexByte(rel, '/'); i >= 0; {
+			prefix := rel[:i]
+			if _, ok := files[prefix]; ok {
+				return nil, fmt.Errorf("путь ресурса %q конфликтует с файлом %q: файл и каталог с одним именем недопустимы", rel, prefix)
+			}
+			next := strings.IndexByte(rel[i+1:], '/')
+			if next < 0 {
+				break
+			}
+			i += 1 + next
+		}
 	}
 	return files, nil
 }
@@ -742,6 +782,38 @@ func writeSkillFiles(root *os.Root, target string, files map[string][]byte) erro
 	return nil
 }
 
+// skillWriteConflicts проверяет до записи, что новые файлы не пересекаются с
+// существующими файлами и каталогами скилла как файл↔каталог: замена ресурса
+// «a» на «a/b» и обратно иначе падает на середине с ошибкой ОС, а повторное
+// сохранение её не исправляет. Конфликт возвращается понятной ошибкой до
+// каких-либо изменений на диске.
+func skillWriteConflicts(root *os.Root, target string, files map[string][]byte) error {
+	paths := make([]string, 0, len(files))
+	for rel := range files {
+		paths = append(paths, rel)
+	}
+	sort.Strings(paths)
+	for _, rel := range paths {
+		for i := strings.IndexByte(rel, '/'); i >= 0; {
+			prefix := rel[:i]
+			// Ошибки stat (симлинк наружу и т.п.) не наш случай: их разбирает
+			// writeSkillFiles своим текстом про симлинк.
+			if info, err := root.Stat(path.Join(target, prefix)); err == nil && !info.IsDir() {
+				return fmt.Errorf("ресурс %q: путь пересекается с существующим файлом %q — удалите или переименуйте его отдельным сохранением", rel, prefix)
+			}
+			next := strings.IndexByte(rel[i+1:], '/')
+			if next < 0 {
+				break
+			}
+			i += 1 + next
+		}
+		if info, err := root.Stat(path.Join(target, rel)); err == nil && info.IsDir() {
+			return fmt.Errorf("ресурс %q: путь занят существующим каталогом — удалите вложенные ресурсы отдельным сохранением", rel)
+		}
+	}
+	return nil
+}
+
 // pruneSkillFiles удаляет внутри Root файлы прошлого набора, которых нет в
 // новом, и пустые каталоги: правка заменяет набор ресурсов целиком.
 func pruneSkillFiles(root *os.Root, target string, files map[string][]byte) error {
@@ -864,19 +936,155 @@ func readSkillFiles(root *os.Root, target string) (skillDocView, error) {
 	return view, nil
 }
 
-// skillReload перечитывает каталог запущенного набора по SIGHUP. Остановленный
-// набор подхватит файлы при следующем старте — писать ему некуда.
-func (m *Manager) skillReload(req *request, set *registry.Set, resp map[string]any) {
-	if !m.rt.status(set).Running {
-		return
+// approveReloadHint — операторская подсказка в reloadError: одобрение уже
+// записано в skills.lock.json, применить его может только перезагрузка набора.
+func approveReloadHint(id string) string {
+	return "одобрение записано в skills.lock.json; чтобы применить его, перезагрузите набор в панели или POST /api/sets/" + id + "/reload"
+}
+
+// skipApproveReloadError — Reload не нашёл работающего набора (набор
+// остановился между проверкой и замком или менеджер закрыт): применять правку
+// некуда, поэтому approve отвечает без reloadError. Отказ живого процесса
+// приходит отдельно как view.ReloadError и сюда не попадает. Ошибки
+// reloadSetView уже обёрнуты в *httpError с очищенным текстом, поэтому sentinel
+// узнаётся и по точной фразе notRunningError/errManagerClosed.
+func skipApproveReloadError(err error) bool {
+	if errors.Is(err, errSetNotRunning) || errors.Is(err, errManagerClosed) {
+		return true
 	}
-	view, err := m.reloadSetView(req.r.Context(), set)
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	var he *httpError
+	if errors.As(err, &he) {
+		return strings.Contains(he.msg, "не запущен — нажмите «Запустить»") ||
+			strings.Contains(he.msg, errManagerClosed.Error())
+	}
+	return false
+}
+
+// skillReloadRes — результат одной попытки reloadSetView для skillReloadResult.
+type skillReloadRes struct {
+	view setView
+	err  error
+}
+
+// skillReloadSelect ждёт результат reload из done или срабатывания bctx. В
+// ветке bctx.Done() забирает готовый результат из буфера: select между done и
+// bctx.Done() случайно выбирает любой, и уже пришедший (даже успешный)
+// результат нельзя выбрасывать.
+func skillReloadSelect(bctx context.Context, done <-chan skillReloadRes) (skillReloadRes, bool) {
+	var res skillReloadRes
+	select {
+	case res = <-done:
+		return res, true
+	case <-bctx.Done():
+		select {
+		case res = <-done:
+			return res, true
+		default:
+			return res, false
+		}
+	}
+}
+
+// skillReloadOutcome превращает результат reload и ошибку бюджета в ответ
+// approve. Чистая функция: каждый исход проверяется тестами без сети и часов.
+func skillReloadOutcome(res skillReloadRes, got bool, bctxErr error, setID string) (bool, string) {
+	fail := func(reason string) (bool, string) {
+		return false, reason + "; " + approveReloadHint(setID)
+	}
+	if !got {
+		if errors.Is(bctxErr, context.DeadlineExceeded) {
+			return fail("набор " + setID + " не подтвердил перезагрузку за " + approveReloadBudget.String() + " (идёт параллельный запуск, остановка набора или запись конфигурации)")
+		}
+		return fail("перезагрузка набора " + setID + " не подтверждена (запрос отменён)")
+	}
 	switch {
-	case err != nil:
-		resp["reloadError"] = err.Error()
-	case view.ReloadError != "":
-		resp["reloadError"] = view.ReloadError
+	case res.err != nil:
+		if bctxErr != nil || errors.Is(res.err, context.DeadlineExceeded) || errors.Is(res.err, context.Canceled) {
+			if errors.Is(bctxErr, context.Canceled) && !errors.Is(bctxErr, context.DeadlineExceeded) {
+				return fail("перезагрузка набора " + setID + " не подтверждена (запрос отменён)")
+			}
+			return fail("набор " + setID + " не подтвердил перезагрузку за " + approveReloadBudget.String() + " (бюджет ожидания исчерпан во время перезагрузки)")
+		}
+		if skipApproveReloadError(res.err) {
+			return false, ""
+		}
+		return fail(res.err.Error())
+	case res.view.ReloadError != "":
+		return fail(res.view.ReloadError)
 	default:
+		return true, ""
+	}
+}
+
+// skillReloadWriteSignal — одноразовый сигнал, что Reload уже начал запись
+// servers.json: после него bctx может истечь, но исход коммита терять нельзя.
+type skillReloadWriteSignal struct {
+	once sync.Once
+	ch   chan struct{}
+}
+
+func (s *skillReloadWriteSignal) mark() {
+	s.once.Do(func() { close(s.ch) })
+}
+
+func (s *skillReloadWriteSignal) started() bool {
+	select {
+	case <-s.ch:
+		return true
+	default:
+		return false
+	}
+}
+
+// skillReloadSelectHook — шов теста: вызывается после выбора результата
+// skillReloadSelect и до ожидания committed-исхода, чтобы детерминированно
+// проверить ветку writeStarted без гонки планировщика.
+var skillReloadSelectHook func()
+
+// skillReloadResult перезагружает каталог запущенного набора по SIGHUP и
+// отдаёт причину отказа для ответа панели. Остановленный набор подхватит файлы
+// при следующем старте — писать ему некуда, reloadError пуст. Ожидание
+// ограничено approveReloadBudget: замок набора может быть занят параллельным
+// стартом/остановкой, и approve не должен висеть без дедлайна.
+func (m *Manager) skillReloadResult(ctx context.Context, set *registry.Set) (bool, string) {
+	if !m.rt.status(set).Running {
+		return false, ""
+	}
+	bctx, cancel := context.WithTimeout(ctx, approveReloadBudget)
+	defer cancel()
+	writeStarted := &skillReloadWriteSignal{ch: make(chan struct{})}
+	bctx = context.WithValue(bctx, reloadWriteKey{}, writeStarted.mark)
+	// Буфер ровно на один результат: завершившаяся после таймаута горутина не
+	// блокируется на отправке.
+	done := make(chan skillReloadRes, 1)
+	go func() {
+		view, err := m.reloadSetView(bctx, set)
+		done <- skillReloadRes{view: view, err: err}
+	}()
+	res, got := skillReloadSelect(bctx, done)
+	if hook := skillReloadSelectHook; hook != nil {
+		hook()
+	}
+	if !got && writeStarted.started() {
+		// Запись уже началась: Reload после коммита завершается своим
+		// ограниченным контекстом, поэтому дожидаемся его исхода, а не
+		// подменяем committed-результат формулировкой отмены до коммита.
+		res = <-done
+		got = true
+	}
+	return skillReloadOutcome(res, got, bctx.Err(), set.ID)
+}
+
+// skillReload перечитывает каталог запущенного набора по SIGHUP.
+func (m *Manager) skillReload(req *request, set *registry.Set, resp map[string]any) {
+	reloaded, errText := m.skillReloadResult(req.r.Context(), set)
+	switch {
+	case errText != "":
+		resp["reloadError"] = errText
+	case reloaded:
 		resp["reloaded"] = true
 	}
 }
@@ -1039,6 +1247,9 @@ func (m *Manager) apiSkillUpdate(req *request) error {
 			return m.skillFsError("скилл "+name, err, secrets)
 		case !info.IsDir():
 			return notFound("скилл " + name + " не найден в каталоге набора")
+		}
+		if err := skillWriteConflicts(root, target, files); err != nil {
+			return conflict(m.scrubClientError(err, secrets))
 		}
 		if err := writeSkillFiles(root, target, files); err != nil {
 			return m.skillFsError("запись скилла "+name, err, secrets)

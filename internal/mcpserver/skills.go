@@ -301,30 +301,12 @@ type SkillSummary struct {
 	Size        int64  `json:"size"`
 }
 
-// LoadSkillsDir reads a skill directory from disk (a set's data dir). A missing
-// directory means no data-dir skills — the same as an empty one; the runtime
-// already treats it so. Real failures (permission, a broken path) stay errors.
-// An invalid skill stays in the list with Error set, so a typo is visible.
-func LoadSkillsDir(dir string) ([]SkillSummary, []error) {
-	if dir == "" {
-		return nil, []error{errors.New("каталог скиллов не задан")}
-	}
-	root, openErr := os.OpenRoot(filepath.Dir(dir))
-	if openErr != nil {
-		if errors.Is(openErr, fs.ErrNotExist) {
-			return []SkillSummary{}, nil
-		}
-		return nil, []error{fmt.Errorf("каталог скиллов %s: %w", dir, openErr)}
-	}
-	defer root.Close()
-	return loadSkillsThrough(root.FS(), filepath.Base(dir), dir)
-}
-
 // LoadSkillsRoot reads a skill directory through an already open root; dir is
 // the slash path relative to that root. The caller keeps the same os.Root that
 // checked containment, so the path is not reopened between the check and the
 // read (a renamed/symlinked intermediate directory cannot escape the root).
-// Missing directory, invalid-skill rows and error shape match LoadSkillsDir.
+// A missing directory is empty (not an error); invalid skills stay in the list
+// with Error set, so a typo is visible; real failures name the path.
 func LoadSkillsRoot(root *os.Root, dir string) ([]SkillSummary, []error) {
 	if root == nil || dir == "" || dir == "." {
 		return nil, []error{errors.New("каталог скиллов не задан")}

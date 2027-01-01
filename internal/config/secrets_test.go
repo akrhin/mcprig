@@ -6,7 +6,8 @@ import (
 	"testing"
 )
 
-// Токен под «не секретным» именем тоже маскируется: фильтра по имени поля нет,
+// Токен под «не секретным» именем тоже маскируется: имя решает, если оно
+// секретно, а значение — если оно выдаёт себя формой случайного токена;
 // иначе GITHUB_PAT уходил бы наружу целиком.
 func TestSecretsMasksEveryValue(t *testing.T) {
 	const pat = "0123456789abcdef0123456789abcdef"
@@ -37,13 +38,13 @@ func TestSecretsMasksEveryValue(t *testing.T) {
 	}
 }
 
-// Явно переданный короткий секрет (<8 байт) маскируется прежней заменой на
-// `***` только в месте вхождения: generic-подмена всего текста — только у
-// env-ошибок менеджера, не здесь. Длинные значения идут первыми, чтобы
-// короткий префикс не открыл хвост длинного.
+// Короткий секрет (<8 байт) маскируется только целым токеном с
+// небуквенно-цифровыми границами: `root` не портит `rootfs`, а generic-подмена
+// всего текста — только у env-ошибок менеджера, не здесь. Длинные значения
+// идут первыми, чтобы короткий префикс не открыл хвост длинного.
 func TestScrubSecretsShortMasksOnlyValue(t *testing.T) {
-	if got := ScrubSecrets("echo 1234567 pre1234567post", []string{"1234567"}); got != "echo *** pre***post" {
-		t.Fatalf("короткий секрет: %q, ждали только ***-замену", got)
+	if got := ScrubSecrets("echo 1234567 pre1234567post", []string{"1234567"}); got != "echo *** pre1234567post" {
+		t.Fatalf("короткий секрет: %q, ждали только токен-маску", got)
 	}
 	if got := ScrubSecrets("echo 1234567 и 1234567", []string{"1234567"}); strings.Contains(got, "детали ошибки") || !strings.Contains(got, "***") {
 		t.Fatalf("в non-env канале появился generic: %q", got)
@@ -58,8 +59,8 @@ func TestScrubSecretsShortMasksOnlyValue(t *testing.T) {
 }
 
 // ExplicitSecrets — предикат допуска скиллов: отказ только значению под
-// «секретным» именем, а безобидные Accept/NODE_ENV остаются лишь в широком
-// списке Secrets для маскировки.
+// «секретным» именем, а безобидные Accept/NODE_ENV не попадают ни в него, ни
+// в широкий список Secrets.
 func TestExplicitSecrets(t *testing.T) {
 	srv := &Server{
 		Env: map[string]string{
@@ -87,9 +88,15 @@ func TestExplicitSecrets(t *testing.T) {
 		}
 	}
 	all := srv.Secrets()
+	if !slices.Contains(all, "token-value-123") {
+		t.Errorf("широкий Secrets() потерял явный секрет: %v", all)
+	}
+	// Новый фильтр Secrets() выбирает по секретному имени/форме значения:
+	// NODE_ENV=production и Accept: application/json — обычные настройки, в
+	// маске они больше не нужны и не должны портить вывод инструмента.
 	for _, v := range []string{"production", "application/json"} {
-		if !slices.Contains(all, v) {
-			t.Errorf("широкий Secrets() потерял %q: %v", v, all)
+		if slices.Contains(all, v) {
+			t.Errorf("безобидное %q попало в широкий Secrets(): %v", v, all)
 		}
 	}
 }
@@ -112,5 +119,27 @@ func TestSecretsIncludeExpandedRefs(t *testing.T) {
 	}
 	if text := ScrubSecrets("dial https://"+token+"@example.test/mcp: refused", got); strings.Contains(text, token) {
 		t.Fatal("секрет из URL остался в тексте")
+	}
+}
+
+// JDBC-адрес с паролем под обычным env-именем: реальная строка ошибки
+// соединения не должна выпускать пароль, хост и база остаются читаемыми.
+func TestSecretsJDBCScrubsErrorOutput(t *testing.T) {
+	pass := "Jd" + "bcRealPass42"
+	jdbc := "jdbc:postgresql://app:" + pass + "@db:5432/prod"
+	srv := &Server{Env: map[string]string{"JDBC_URL": jdbc}}
+	secrets := srv.Secrets()
+	if !slices.Contains(secrets, pass) {
+		t.Fatalf("Secrets() = %q, нет пароля JDBC", secrets)
+	}
+	text := "ERROR: could not connect to " + jdbc + ": connection refused"
+	out := ScrubSecrets(text, secrets)
+	if strings.Contains(out, pass) || !strings.Contains(out, "***") {
+		t.Fatalf("пароль JDBC утёк в вывод ошибки: %q", out)
+	}
+	for _, keep := range []string{"ERROR: could not connect to jdbc:postgresql://app:***@db:5432/prod", "connection refused"} {
+		if !strings.Contains(out, keep) {
+			t.Errorf("в выводе потеряно %q: %q", keep, out)
+		}
 	}
 }

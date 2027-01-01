@@ -198,9 +198,25 @@ with its query, narrowing and picks, never the arguments the caller passed. See
 [configuration.md#query-journal](configuration.md#query-journal).
 
 **rerank** — the optional deciding model over the fused pool: it picks one
-candidate and lifts it to the front. Descriptions reach it quoted as untrusted
-data, so a tool description cannot inject an instruction; a failure leaves the
-order unchanged. See [configuration.md#search](configuration.md#search).
+candidate and lifts it to the front, reordering the pool without rewriting
+scores. Descriptions reach it quoted as untrusted
+data, so a tool description cannot inject an instruction; a failure or timeout
+leaves the order unchanged, and a timeout opens no pause. See
+[configuration.md#search](configuration.md#search).
+
+**query_embed_timeout** — a `search` field: Go duration for the synchronous
+query embedding, default `4s`; absent, empty or `0s` uses `4s`, while a
+malformed or negative value is refused when the set is saved; the wait is also
+capped by the 8 s network timeout and the 10 s search budget, so `15s` does not
+wait 15 s. A timeout reports `dense: "unavailable"` with BM25F fallback and
+opens no pause. See [configuration.md#search](configuration.md#search).
+
+**rerank_timeout** — a `search` field: Go duration for one rerank attempt,
+default `4s`; absent, empty or `0s` uses `4s`, while a malformed or negative
+value is refused when the set is saved; the wait is also capped by the 8 s
+network timeout and the 10 s search budget. A timeout reports
+`rerank: "unavailable"` without a retry and opens no pause, so the next search
+calls the model again. See [configuration.md#search](configuration.md#search).
 
 **RRF (reciprocal rank fusion)** — how the dense and BM25F lists are merged: each
 keeps its top 30, and a candidate's rank in each list contributes
@@ -208,13 +224,17 @@ keeps its top 30, and a candidate's rank in each list contributes
 
 **search** — the optional set block that adds the dense and rerank layers to
 `search_tools`: `embeddings_endpoint`, `embeddings_model`, `rerank_endpoint`,
-`rerank_model`, `rerank_key`, `vector_cache`. Without it a search stays lexical
+`rerank_model`, `rerank_key`, `vector_cache`, `query_embed_timeout`,
+`rerank_timeout`. Without it a search stays lexical
 and opens no connection. See [configuration.md#search](configuration.md#search).
 
 **search_tools** — the tenth meta-tool: a task in words in, a ready
 `{server, command_name, parameters}` call out, with a placeholder for every
 required argument. `server` narrows the search; `limit` is 5 by default and at
-most 25. See [meta-tools.md#search_tools](meta-tools.md#search_tools).
+most 25; `read_only` keeps only tools with explicit upstream `readOnlyHint:
+true`. `readOnlyHint`/`destructiveHint` are unverified hints, not a guarantee,
+and the optional layers are bounded by `query_embed_timeout` and
+`rerank_timeout`. See [meta-tools.md#search_tools](meta-tools.md#search_tools).
 
 ## See also
 

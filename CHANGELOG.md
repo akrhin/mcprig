@@ -9,6 +9,174 @@ and https://semver.org/.
 
 ## [Unreleased]
 
+### Added
+
+- `search` gains `query_embed_timeout` and `rerank_timeout` (Go durations, default `4s` each; absent, empty or `0s` use `4s`, malformed or
+  negative values refuse the save naming the field; every request is capped at 8 s inside the 10 s budget). A layer timeout returns the
+  computed order with that layer `unavailable` (`dense_error`/`rerank_error`), without retry or pause; `dense` also reports `skipped` when
+  it was expected (`applied`, or `warming` with `read_only: true`) and the final pool is empty.
+
+- `search_tools` gains `read_only` (only tools whose upstream explicitly sent `readOnlyHint: true`, default-deny): filtering runs before
+  the top-30 slice in both lists, the merged pool is cut to 30 before rerank, and a final filter runs before safe-intent ordering and
+  `limit` while the dense cache and fingerprint stay over the full catalog; an empty read-only result gets its own `hint`. Results carry
+  unverified `readOnlyHint`/`destructiveHint` (`null` without `annotations`, `false` when `readOnlyHint` is absent), nested annotations
+  included and scrubbed.
+
+- `list_commands` entry-shaped answers (default, `brief`, `full`) always carry `annotations` (secret-scrubbed object or `null`);
+  `names`/`signatures` stay string arrays; `brief` keeps the first line cut to ≤80 runes at a word boundary with no ellipsis, `signatures`
+  lists required parameters only, and only explicit `detail: "full"` (not lowered by `MCPRIG_LIST_DETAIL_MAX`) adds `inputSchema`; nested
+  paths never carry schemas.
+
+- `invoke_command` accepts `envelope: true` and returns a stable flat envelope — `ok`, `server`, `command`, `ms`, `text`, `data`,
+  `truncated`, plus masked `error` on failure — as `structuredContent` and the same valid compact JSON in `content[0].text`; `text`/`error`
+  are masked with the whole set's secrets, `data` unwraps one FastMCP `{"result": "<json>"}` or parses JSON text and is masked structurally,
+  `truncated` covers every cut branch, and `isError` is preserved (in Code Mode failures still throw with the envelope in `e.message`). `content[0]` is the JSON envelope and non-text MCP blocks (images, audio, embedded resources) are preserved after it in `content`, counted by the optional `non_text_blocks` field (present only when such blocks exist; seven base keys, eight/nine with `error`/`non_text_blocks`); a JSON number matching the secret inventory becomes the string `"***"` while other numbers stay exact via `json.Number`. A
+  text cut through a spill carries `_meta["mcprig/tool-out"]` (`original_bytes`, `kept_bytes`, `local_path` for local clients only, `ref`
+  when reachable; not on the raw fallback), kept by `envelopeResult` without adding envelope keys; the marker `[обрезано: …]` stays for
+  clients that read no `_meta`.
+
+- `/api/state` adds `authMode` (`none`, `proxy`, `password`, `proxy+password`); the panel shows and handles **Logout** only for password modes via `POST /api/logout`; password login keeps a safe local `next` deep link (query and `#fragment`) through one static script allowed by CSP hash.
+
+### Changed
+
+- Meta-tool descriptions and `inputSchema` for all ten tools are rewritten to TDQS v1.3: exact return shapes in Code Mode (`execute`)
+  versus raw MCP (`content[0].text` JSON; the eight JSON tools set no `structuredContent`; protocol `_meta` is visible only on raw
+  `result._meta`), `parameters` as an object (a JSON string is rejected on raw MCP), polymorphic `maxBytes` text cuts, FastMCP/envelope
+  details, and checkable JS `parseMcpCatch`/`unwrapMcpOk` snippets replace the misleading boilerplate; input schemas stay flat (no top-level
+  `anyOf`), and the built-in `mcprig-usage` skill is updated to the same contract.
+
+- Meta-tool error texts no longer start with `Error: ` (the MCP result keeps `isError: true`); unknown servers list all up to 20 or the
+  first 20 plus `… (показаны первые 20 из N)` with up to three unquoted close-name hints, unknown local tool names suggest up to three
+  cached-catalog names (no dial, `strconv.Quote`-quoted and scrubbed), nested/`resolveServer` errors offer no hints. MCP quarantine refusals
+  of tools and skills ask for an operator in the panel or the host owner instead of naming `mcprig approve`; the panel and CLI keep the
+  command.
+
+- `describe_commands` overview (without `command_names`) reads no schemas and carries `annotations` (object or `null`), while
+  `command_names` entries add `changed: true` for a raw descriptor hash differing from `tools.lock.json` (absent on success, nested paths
+  never marked; an unreadable lock marks all); `missing` lists names absent or hidden by policy/profile, not schema-less tools; `server` is
+  required and extra keys are rejected. Quarantine drift marking is the same in `list_commands`, `search_tools` and `describe_commands`: raw
+  descriptor before scrubbing, nested hits unmarked with a healthy lock, an unreadable lock marks every final hit, tools stay visible with
+  unchanged scores.
+
+- `list_servers` reports an explicit health matrix: `healthy` is nullable (`null` when `unknown: true`), `state` is always `ready`,
+  `error`, `unknown` or `unloaded`, `probe: false` is not healthy, `probe: true` only initializes and reads `tools/list` (never calls
+  tools), `approval_mode` is top-level, and `last_error`/`last_error_at` are paired (≤500 runes, masked at write and read; sticky after
+  later successes or idle unload, so they do not mean a current failure); a `url` userinfo password is masked, a rejected config wins over
+  `disabled`/`probe: false`, and `tools`/`description` are always present.
+
+- `invoke_many` entries return `result` in the same unpacked form as `invoke_command`/Code Mode — `structuredContent` directly (or the
+  shortened object with `_mcprig_truncated`), a string for a single text item, the whole result object for policy/quarantine refusals and
+  uncut zero/multiple/non-text items — cut answers reduce to the shortened object or a marker-bearing string; `envelope` stays
+  `invoke_command`-only and inside `calls` rejects the whole batch before execution.
+
+- The search pipeline's shared 10 s budget starts after catalog collection (the cold catalog keeps its own 4 s budget, now also covering nested `root/child` path resolution); nested `describe_commands` enrichment is bounded by the remaining pipeline budget and expiry keeps ready hits with pending entries; `searchCat`'s 15-minute TTL applies to persisted snapshots while a loaded server's catalog is invalidated live; parallel catalog warm-ups keep an outcome per fingerprint (up to 8), so a timeout of one ends `warming` without a pause while another's success neither hides it nor leaves it `warming`.
+- `_meta.timeoutMs` is returned on real call timeouts and on pre-call `timeout`/`slot_timeout` refusals (ordinary non-timeout refusals carry no `_meta`); envelope, FastMCP and preflight JSON decode numbers with `json.Number` (trailing JSON is rejected), so integers above 2^53 stay exact; preflight accepts top-level `patternProperties` matches under `additionalProperties: false`, checking only top-level key names (values, required keys inside patterns and nested objects are not checked; a malformed pattern disables the unknown-key refusal and matched keys stay in the suggested call); a required `const: null` accepts `null` (another value is refused as `const:null`); dead test-only wrappers and an unused permission-helper argument were removed without rule changes.
+- Set id `all` is reserved for new sets (`400` with the reason); `/api/stats` keeps `set=all`, `set=*` and empty `set` as the all-sets aggregate with `bySet`, a single set is `set=id:<id>` including `set=id:all` for a legacy `all` set (panel `s-set=id:all`), and a bare other id still selects that set for compatibility; the panel facet cache uses the canonical API selector.
+
+### Fixed
+
+- Structured cuts keep every map key and value: only array lengths shrink to whole-element prefixes, `structuredContent` keeps its keys
+  plus `_mcprig_truncated` (`original_bytes`, `returned_items`, `total_items`, `ref` — a `/tool-out` URL with `?t=` for any client when a URL exists — and `local_path` for local clients only) and `content[0].text`
+  is the same valid compact JSON; an unfitting skeleton or non-object root falls back to honest text with `StructuredContent` nil and the
+  full compact JSON spilled; local clients get the real file path, remote HTTP clients only the Bearer-protected `/tool-out/` URL (401
+  without key, 404 wrong name/token/owner, 410 past TTL, 0600 files); a large text `Content` beside a fitting `structuredContent` is cut in
+  the spill file while the object stays without the marker. A mixed result to be cut (non-text MCP blocks beside the structure) spills the
+  full raw `mcp.CallToolResult` JSON (`content` and `structuredContent`, attachments included) as a plain result with no
+  marker field; dump type is a `.raw` sidecar (`call_tool_result_v1`) written by both full raw dump paths (mixed spill and raw
+  fallback for a small or unsupported `structuredContent` beside non-text `Content` over the limit; text spills have no
+  `.raw`), served over HTTP as `X-Mcprig-Dump-Kind` and never read from user JSON (ordinary JSON carrying any old marker stays
+  text; raw fallback sets no `_meta["mcprig/tool-out"]`, text spill sets `local_path`), while `original_bytes` stays the compact `structuredContent` size, shares one
+  `maxBytes` budget between `content[0]` and encoded non-text blocks (blocks are reserved first, `content[0]` is cut to the
+  remainder, and the total stays within `maxBytes`; counted by `non_text_blocks` in an envelope), drops a block that does not fit
+  or leaves too little while it stays intact in the dump, retries a structural cut at full `maxBytes` without attachments when
+  the JSON-object skeleton fits the full cap but not the reserved budget (preserving `StructuredContent`; text fallback only
+  when the structure cannot fit the full cap or the root is not an object), and nested restore recognises the raw dump by that
+  kind metadata independent of wire blocks, restores mixed structural/text-fallback dumps with their attachments (including an
+  attachment that existed only in the inner dump), and keeps delivered non-text blocks when the inner dump is unreachable
+  (only the text marker and inner `ref`/`?t=` are replaced). A FastMCP `{"result":"<json>"}` wrapper over `maxBytes` is cut structurally
+  instead: `{"result":"<shrunk JSON>","_mcprig_truncated":{…}}` with valid compact JSON in `result` (longest prefix of untouched elements;
+  inner arrays shrink, scalar keys stay; one giant element gives `"[]"` and `returned_items: 0`; tiny cap or non-JSON keeps the text
+  branch); `envelope.data` unwraps it to a clean array or a map with the marker; `invoke_many` and nested paths share the shape, restore old
+  `_truncated` and `_mcprig_truncated` answers, degrade an unreachable inner dump to a `note` and drop its internal `local_path`/`ref`, with
+  `local_path` never read for restore.
+
+- `list_resources` and `list_prompts` return `[]` for an empty server with `server` and `{"resources": []}` / `{"prompts": []}` (valid
+  JSON) instead of `{}` when no server exposes the surface; `read_resource` answers a `skill://` URI with an extra `server` parameter with a
+  clear error asking for `uri` alone before checking the server's `expose`, while downstream resources still require `server` and `expose`; a nil resource, prompt or prompt argument from an upstream becomes a local server error (`ресурсы: элемент N пуст`, `промпты: …`) instead of a panic, and that server's `{"error": …}` in an aggregate answer.
+
+- Proxy-generated error text is secret-scrubbed: quarantine and lock-failure messages, per-server `{"error": …}` values of partial
+  listings, `read_resource` errors, unknown-server and nested-path errors and `serverProblem`/`ConfigError` in
+  `invoke_command`/`invokeNested`; tool names escape `\r` and `\n`, and a quarantine catalog-read error keeps its cause; `Server.Secrets()`
+  includes `OAuth.RedirectURL` userinfo and secret query values, and an invalid `oauth.redirectUrl` is masked before entering `ConfigError`.
+
+- Preflight checks are shared by `invoke_command`, nested paths and `invoke_many`: required fields, top-level simple types (with
+  `JSON.stringify` hint; `nullable`/`anyOf`/`oneOf`/`enum` null rules; composite top-level schemas skip `required` but keep type checks),
+  the suggested call with `<field>` placeholders, unknown keys refused under `additionalProperties: false` even alone (`неизвестные
+  параметры (схема запрещает additionalProperties)`), exact case/`_`/`-` typos of one declared property refused with a hint in open schemas,
+  other extra keys passing through, and missing/type refusals keeping the unknown-keys line with its verdict; names are checked against
+  `properties`/`required` (`patternProperties` ignored); refusals are scrubbed, `invoke_many` entries fail alone with `ok: false`,
+  all-failed batches are `isError: true`.
+
+- Secret scrubbing selects actual secrets instead of every 8-character `env`/`headers` value: secret-named keys from 4 characters
+  (attribute names like `AUTH_MODE`/`COOKIE_PATH` stay visible), `Authorization` forms, cookies, URL/JDBC/DSN/connection-string credentials,
+  JWTs and high-entropy tokens, with 4–7-character secrets masked only as whole tokens; `_meta` is scrubbed, `ExplicitSecrets ⊆ Secrets`,
+  and a skill frontmatter with an explicit secret is refused. Refusal message/label tails trim a partial secret prefix at the 8192-byte scan
+  bound for secrets of 4+ bytes; prefixes of longer secrets cut before scanning remain a known limit. JSON numbers whose literal matches the inventory (including equivalent notation like `1e21`/`1e+21`) become the string `"***"` in `structuredContent`, JSON text and FastMCP wrappers while other large numbers stay exact (`json.Number`, no float64 rounding). Ordinary answers (bare `TextContent`, FastMCP `result` strings, `invoke_many` entries and proxy error texts) and envelope non-text block metadata/URI text are scrubbed with the whole set's inventory (binary data unchanged), `ResourceLink` and embedded resource URIs masking literal and numeric secrets at URI token boundaries and in decoded userinfo/path/query/fragment components with the `ScrubSecrets` rules (longest-first, 8+ anywhere, 4–7 whole-token; both form `+`-as-space and literal `+` query decoding for partially percent-encoded secrets; `%2B`/`%40`/`%2F`/`%3D`, `1e+21`/`1e%2B21`; linear span collection, overlapping spans unioned, only matched raw spans replaced, non-secret URLs byte-for-byte, binary blobs untouched) and their name/title/description/MIME fields using the JSON-aware text mask; JSON objects/arrays are parsed with `json.Number` and structurally masked before deciding nothing changed, plain text also masks numeric tokens matching the inventory, and numeric normalization compares mantissa and exponent with bounded literal length/exponent (no power blowup on `1e100000000`).
+
+- A call timeout (`timeoutMs`, `requestTimeout` or sandbox `timeoutSec`) cancels the hung downstream call and drops the shared server
+  session; it bounds the whole `invoke_command` call, preparation included (`resolveServer`, catalog/quarantine reads, nested
+  `describe_commands`, preflight, rate limit, slot wait), and `invoke_many` entry budgets include `resolveServer`; early validation runs
+  before the budget, exhausting it during preparation returns the timeout text (ordinary `ok: false` envelope) and sends no `tools/call`,
+  only the call's own deadline decides a timeout, and a client `context.Canceled` before start is not recorded.
+
+- Local refusals of `invoke_command` and `invoke_many` entries are recorded in statistics and `raw-YYYY-MM-DD.jsonl` as `failed: true`
+  with `<reason>: <scrubbed cause>`: twelve reasons (`strict_args`, `invalid_args`, `unknown_server`, `server_unavailable`, `policy_denied`,
+  `quarantine`, `unknown_tool`, `tool_catalog`, `preflight`, `rate_limit`, `slot_timeout`, `timeout`), one record per refusal, `ServiceCall`
+  excluded, `strict_args`/early `invalid_args` under `mcprig`/`invoke_command` (batch-wide `mcprig`/`invoke_many`), `invoke_many` entries
+  under their server/tool; `msg`/`server`/`tool`/`client` are masked with the whole set's secrets and bounded (`CleanLabel` on `server` too,
+  64 bytes), input `server`/`command_name` over 256/512 bytes are refused as `invalid_args`, `raw.ms` runs from handler entry (entry start
+  for `invoke_many`) and `latencies` include refusal waits.
+
+- `search_tools` is coherent and honest: `searchCat` is its own raw catalog cache bound to `*entry`/`*config.Server` with a 15-minute TTL,
+  dropped on `tools/list_changed`, explicit `refresh` (`list_commands` for any address, `describe_commands` for a non-nested server/set) and
+  entry/config changes; idle-unloaded servers answer from a valid snapshot without dialing while per-caller policies/`read_only` apply over
+  it; the BM25 corpus is cached per catalog/aliases fingerprint in stable `(server, command_name, description)` order (ties by shorter
+  `command_name`, then `server`), `score_kind` is `bm25` (`score == score_raw`) or `rrf`, and a static Russian word-form table adds English
+  terms with `synonymBoost` 0.4 on a second pass (English queries unchanged; words outside it are not translated); cold collection is capped
+  at `searchCatalogBudget` 4 s, unfinished servers go to sorted `pending_servers` with `index_complete: false` and explicit errors
+  (including `requestTimeout` with `context deadline exceeded`) stay in `unavailable`; `changed: true` compares raw descriptors before
+  scrubbing, empty/missing lock adds nothing and an unreadable lock marks every final hit (nested included).
+
+- Panel browse and probe follow `nextCursor` up to 20 pages: a cursor longer than 4096 bytes is refused without sending it, a repeated
+  cursor is echoed shortened to 64 runes plus `…` after secret scrubbing, and a repeat or excess page is `502` in browse / `ok: false` in
+  probe instead of a truncated catalog; `Method not found` after page 1 fails closed; browse catalog re-reads mask secrets and keep the
+  quarantine refusal; idle sessions past 15 minutes are swept by the 30 s health tick.
+
+- Skill approval applies the reload synchronously: `POST /api/sets/<id>/skills/approve` waits within a 10 s budget (`approveReloadBudget`
+  = 3 s `reloadBudget` + 7 s for the set lock and configuration writes; a cancelled wait starts no new reload, a reload already holding the
+  set lock and past its context check may finish; a ready result is drained, never dropped, and budget errors avoid a raw `context deadline
+  exceeded`), keeps the record in `skills.lock.json` and adds a scrubbed `reloadError` with a reload hint to the `200` answer on failure
+  (omitted on success; a stopped set answers without it); the panel shows it, `mcprig approve --skill` exits `1`, repeated approval is
+  `409`, and `all: true` approves every changed skill. Starting a set resets a stale reload nonce and logs reload-file removal failures;
+  tool-out sweep and `Usage` report an unreadable `sets/` directory instead of a silent clean pass.
+
+- Set lifecycle is serialized per id: deleting and recreating the same id cannot tear down the new set (process generation, refcounted set lock held through stop and directory removal); a changed `${VAR}` in any server field including HTTP headers restarts the set; reload of a deleted stopped set answers `404` without recreating its directory; STOP/START keeps `lastState`; the log waiter closes the current rotated file; inter-process lock waits share the 10 s ceiling and the operation deadline (autostart, reload, key delivery/`pruneLock`, skills lock without holding the in-process mutex; unconfirmed key revocation stops the set; key revocation serialises with START under the set lock so a revoked key cannot remain valid and a committed durability warning still applies it with a `200` answer plus scrubbed `durabilityError` while a pre-commit registry error applies nothing); one `reloadBudget` from handler entry covers one bounded snapshot of set and servers per registry read (including the runtime reread), set-lock wait, config write/`pruneLock` and the ack (the ack gets only the remaining share; zero remainder sends no `SIGHUP` and returns an honest committed outcome; a registry lock wait past the deadline answers a bounded scrubbed `500` without rereading the registry for the error response; a stopped set writes its file from the snapshot servers; for scrubbing actual error/durability text on error/reloadError/restartNeeded/ack-timeout branches set secrets come only from the snapshot's cached/local inventory (`env.json`/process env/cache), never `Secrets.Resolve`/OpenBao or a fresh `Store`, so successful/stopped reloads and pure deadline branches resolve none, incomplete cached inventory yields the controlled hidden reason instead of raw text, the set-lock timeout stays bounded without registry or secret rereads, and an ack timeout keeps `200` `reloaded:false` with no network call under the set lock; the same cached/local snapshot rule covers scrubbing on error, durability, `reloadError`, `restartNeeded` and ack-timeout branches of PUT `/api/sets/<id>`, skills approval, key issue/revoke reload paths, `PUT /api/servers/<name>` reload/restart and `PUT`/`DELETE /api/env/<name>` restart paths and the key-revoke durability warning without `Secrets.Resolve`/OpenBao or a fresh `Store.Server` (a successful restart still resolves `${VAR}` for process start, and env `PUT`/`DELETE` pre-check source presence including OpenBao through the full `unresolvedEnvRefs`, so an OpenBao-only set restarts instead of being skipped as «нет переменной»); stopped/running reload logs on all these paths never write raw `err`/`durabilityErr` (scrubbed when complete, hidden reason when incomplete) while responses hide the data-dir path), reload cancellation before the `servers.json` write writes nothing, any post-commit failure before the signal returns `200` `reloaded:false`/`restartNeeded:["process"]` with `конфигурация набора записана, но перезагрузка не применена: …`, and an unconfirmed ack starts `применение перезагрузки не подтверждено: …`; registry sets carry an in-memory instance generation (stale reload/STOP answers `404`), and a new set is validated (unknown server, duplicate, busy port) before any cleanup and published only after leftovers of a partial delete (`oauth.json` included) are cleaned under the set lock without holding the global registry lock (validated id and port stay reserved and conflicts are re-checked before publish), so other sets' registry reads, reloads and key revocations do not wait, an invalid CREATE leaves the leftover directory untouched and a cleanup failure answers `409`.
+- Skill editor: the generated `SKILL.md` size is checked against the 16 MiB total limit before resources are decoded; resource paths that cross an existing file or directory are refused before writing (`409`, self-conflicting new paths `400`) with the old files intact.
+- Statistics history: rotation, month rollup and queries validate day/month files by one path (required fields, matching date/month, non-null `triples`; `[]` is valid) and rebuild corrupt, invalid or foreign-day files from raw, keeping raw byte-identical until a confirmed day write; 30d and archive fall back to raw with an explicit warning; rotation rebuilds corrupt files, keeping raw on failure; archive also reads uncovered raw days of long-stopped sets once (month over day over raw); `/api/calls`, `mcprig status` and the panel report `unreachable`/`errors` and keep readable rows and counters instead of zero or empty.
+- Search runtime: dense search after a restart uses vectors loaded from the disk cache; an HTTP response body read timeout is classified as a timeout without opening a pause; edge counts in FastMCP multi-array truncation are fixed; expired `searchCat` snapshots are pruned on store; `warming` is cleared after a warm timeout and an expected warm-up outcome is pinned against outcome-map eviction until its status is read, so overflow of 8+ fingerprints no longer leaves it `warming`; a timed-out layer or catalog warm-up opens no pause, a caller cancel is not cached as a nested failure, and a duplicate background warm is not launched.
+- Panel: a language switch keeps the selected key profile (a vanished profile, including `profiles: []`, stays selected as a disabled option with a warning and issuing is refused until **no profile** or another profile is chosen explicitly or the form is reset) and unsaved Search fields; KPIs, Calls and Statistics distinguish unavailable, partial and empty history, keep readable numbers with a warning and keep the error across language switches; host overview and Calls keep their errors separate from KPIs, load-more merges `errors`/`unreachable` from every page and a failed/partial page does not end history; Import reloads the registry, invalidates stale in-flight exports and disables export buttons while loading or failed; loaded-calls no-match keeps **Load older calls**; Tools empty vs filter no-match wording; key copy says **Copy key prefix**; the active tab scrolls into view on narrow screens; Logout clears DOM, state, issued-key display and sensitive export data before `location.replace('/login')`, so Back never shows cached panel data.
+- CLI: `doctor` loads and validates the configured TLS pair and probes the panel over `https`, dialling the local panel and trusting only that certificate while verifying one of two configured identities (local `MCPRIG_HOST`/loopback or, when `MCPRIG_PUBLIC_URL` is `https`, its hostname; the leaf must cover one, local preferred), so both a DNS-only public SAN certificate and a local `127.0.0.1` certificate behind a TLS proxy with a separate public certificate pass while foreign or wrong-name certificates fail; enabled servers with configuration errors are reported and counted separately (`пригодных N`); `sets/*/oauth.json` is validated by startup rules and a corrupt store reports only path/kind plus `неверный формат JSON`, never raw decoder values; the bwrap check uses config-or-registry servers and fails only for enabled fail-closed servers (`onUnavailable=deny`/default), while disabled or fallback-allowed servers warn and exit `0`; legacy token-only keys show as active `legacy`; `MCPRIG_AUTH=off` warns even with a password set. `warm` tries an anonymous connection for a direct `--url`, keeps an explicit unreadable `--token-file` as an error before connecting and hints on HTTP 401.
+
+### Security
+
+- A panel OAuth login is bound to the set's instance (`Set.Instance`): under the per-set lock starting a login rechecks the
+  instance and publishes `pending` (delayed stale POST answers `404` and cannot overwrite a new pending), the check runs
+  before `oauth.OpenStore` (no directory creation or `ProtectFile` for a stale instance) and `OpenStore` itself runs inside the
+  per-set lock critical section (DELETE/CREATE waits for it), again after opening, and before saving
+  `oauth.json`/`oauth-clients.json` (`Save` and `SaveClient` guarded) and before restarting, so a stale login finishing
+  after DELETE/CREATE writes no token files, does not restart the new set, and flow state keyed by instance leaves the new
+  set's status `idle` (an old completion cannot overwrite a new pending flow); a new set never inherits the old OAuth account.
+
 ## [0.10.0] - 2026-12-23
 
 ### Added

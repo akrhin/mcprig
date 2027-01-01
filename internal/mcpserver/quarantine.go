@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -45,9 +46,9 @@ func (m *Manager) warnMissingLock(server string, tools int) {
 // observe записывает дескрипторы, которых в файле ещё нет, и запоминает хэш
 // изменившихся. Хэш изменившегося не становится одобренным: иначе карантин
 // снимался бы сам при первом же list_commands.
-func (m *Manager) observe(e *entry, tools []*mcp.Tool) {
+func (m *Manager) observe(ctx context.Context, e *entry, tools []*mcp.Tool) error {
 	if m.LockPath == "" || len(tools) == 0 {
-		return
+		return nil
 	}
 	name := e.server().Name
 	m.warnMissingLock(name, len(tools))
@@ -55,14 +56,14 @@ func (m *Manager) observe(e *entry, tools []*mcp.Tool) {
 	for _, t := range tools {
 		live[t.Name] = true
 	}
-	m.lockMu.Lock()
-	defer m.lockMu.Unlock()
 	now := time.Now().UTC().Format(time.RFC3339)
 	// Ошибка записи не рушит каталог, но и не проходит молча: пока файл не
 	// записан, карантин не знает, что одобрено, и вызовы не идут (quarantine).
 	// Запись пытается каждый следующий обход каталога: восстановленный файл
-	// снимает запрет без перезапуска.
-	err := toollock.Update(m.LockPath, func(f *toollock.File) bool {
+	// снимает запрет без перезапуска. m.lockMu не держим на время ожидания
+	// чужого замка: иначе занятый файл останавливает чтение карантина у всех
+	// вызовов; итог фиксируется под m.lockMu после UpdateContext.
+	err := toollock.UpdateContext(ctx, m.LockPath, func(f *toollock.File) bool {
 		dirty := false
 		for _, t := range tools {
 			key := toollock.Key(name, t.Name)
@@ -108,6 +109,14 @@ func (m *Manager) observe(e *entry, tools []*mcp.Tool) {
 		}
 		return dirty
 	})
+	if err != nil && ctxAborted(ctx, err) {
+		// Отмена или дедлайн вызывающего — не поломка файла: общий lockErr не
+		// портим (другие вызовы не должны пострадать), а текущий вызов
+		// получает ошибку и без обязательной записи не продолжается.
+		slog.Warn("карантин: ожидание tools.lock.json прервано", "path", m.LockPath, "server", name, "err", err)
+		return err
+	}
+	m.lockMu.Lock()
 	if err != nil {
 		// Битый файл и несостоявшаяся запись равно значат «одобрений нет»:
 		// карантин не может ручаться ни за один дескриптор.
@@ -117,26 +126,33 @@ func (m *Manager) observe(e *entry, tools []*mcp.Tool) {
 	// Своя же запись могла изменить файл: кэш обязан увидеть её на первом
 	// вызове, не дожидаясь смены mtime.
 	m.lockCache = lockCache{}
+	m.lockMu.Unlock()
+	return nil
+}
+
+// ctxAborted сообщает, что ошибка ожидания замка пришла от отмены, дедлайна
+// контекста вызывающего или локального потолка ожидания (он тоже возвращает
+// context.DeadlineExceeded), а не от поломки файла.
+func ctxAborted(ctx context.Context, err error) bool {
+	return ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
 }
 
 // observeNested approves a nested tool's first appearance in the outer lock,
 // keyed root + "<rest>/<tool>" and hashed under that qualified name: without it
 // the outer level never records nested descriptors, and a changed one would
 // pass until the inner set noticed. Returns the descriptor named for the lock.
-func (m *Manager) observeNested(e *entry, rest string, tool *mcp.Tool) *mcp.Tool {
+func (m *Manager) observeNested(ctx context.Context, e *entry, rest string, tool *mcp.Tool) (*mcp.Tool, error) {
 	qualified := *tool
 	qualified.Name = rest + "/" + tool.Name
 	if m.LockPath == "" {
-		return &qualified
+		return &qualified, nil
 	}
 	root := e.server().Name
 	m.warnMissingLock(root, 1)
 	key := toollock.Key(root, qualified.Name)
 	hash := toollock.Hash(&qualified)
 	now := time.Now().UTC().Format(time.RFC3339)
-	m.lockMu.Lock()
-	defer m.lockMu.Unlock()
-	err := toollock.Update(m.LockPath, func(f *toollock.File) bool {
+	err := toollock.UpdateContext(ctx, m.LockPath, func(f *toollock.File) bool {
 		cur, seen := f.Tools[key]
 		switch {
 		case !seen:
@@ -154,6 +170,11 @@ func (m *Manager) observeNested(e *entry, rest string, tool *mcp.Tool) *mcp.Tool
 		}
 		return false
 	})
+	if err != nil && ctxAborted(ctx, err) {
+		slog.Warn("карантин: ожидание tools.lock.json прервано", "path", m.LockPath, "server", root, "tool", qualified.Name, "err", err)
+		return nil, err
+	}
+	m.lockMu.Lock()
 	if err != nil {
 		// Та же сделка, что у observe: без записи карантин не ручается ни за
 		// что, и вызов fail-closed отклоняется.
@@ -161,7 +182,8 @@ func (m *Manager) observeNested(e *entry, rest string, tool *mcp.Tool) *mcp.Tool
 	}
 	m.lockErr = err
 	m.lockCache = lockCache{}
-	return &qualified
+	m.lockMu.Unlock()
+	return &qualified, nil
 }
 
 // lockFile returns the approved-descriptor record, re-reading the file only
@@ -224,10 +246,12 @@ func (m *Manager) quarantine(serverName string, tool *mcp.Tool) (string, bool) {
 	switch {
 	case err != nil && !errors.Is(err, fs.ErrNotExist):
 		slog.Error("карантин: tools.lock.json не прочитан — вызов отклонён", "path", m.LockPath, "err", err)
-		return lockFailureMessage(serverName, tool.Name, "файл одобрений не прочитан", err), true
+		msg := lockFailureMessage(serverName, tool.Name, "файл одобрений не прочитан", err)
+		return config.ScrubSecrets(msg, m.allSecrets()), true
 	case writeErr != nil:
 		// Причина уже в логе (observe); повтор на каждый вызов только засорил бы его.
-		return lockFailureMessage(serverName, tool.Name, "файл одобрений не обновлён", writeErr), true
+		msg := lockFailureMessage(serverName, tool.Name, "файл одобрений не обновлён", writeErr)
+		return config.ScrubSecrets(msg, m.allSecrets()), true
 	}
 	approved, ok := f.Tools[toollock.Key(serverName, tool.Name)]
 	if !ok {
@@ -237,7 +261,8 @@ func (m *Manager) quarantine(serverName string, tool *mcp.Tool) (string, bool) {
 	if approved.Hash == now {
 		return "", false
 	}
-	return quarantineMessage(serverName, tool.Name, approved.Hash, now), true
+	msg := quarantineMessage(serverName, tool.Name, approved.Hash, now)
+	return config.ScrubSecrets(msg, m.allSecrets()), true
 }
 
 // toolForCall — дескриптор инструмента для проверки карантина и имена, которые
@@ -253,7 +278,8 @@ func (m *Manager) toolForCall(ctx context.Context, e *entry, srv *config.Server,
 			cached, err = m.toolsOf(ctx, e, sess)
 			return err
 		}); err != nil {
-			return nil, fmt.Errorf("карантин: каталог сервера %q не прочитан: %w", srv.Name, err)
+			return nil, fmt.Errorf("карантин: каталог сервера %q не прочитан: %w", srv.Name,
+				scrubErr{text: config.ScrubSecrets(err.Error(), e.secretList()), err: err})
 		}
 	}
 	// Без карантина (ручной serve/stdio) пустой кэш — по-прежнему «проверять
@@ -263,7 +289,15 @@ func (m *Manager) toolForCall(ctx context.Context, e *entry, srv *config.Server,
 	}
 	tool := findTool(cached, name)
 	if tool == nil {
-		return nil, fmt.Errorf("неизвестный инструмент %q у сервера %q", name, srv.Name)
+		msg := fmt.Sprintf("неизвестный инструмент %q у сервера %q", name, srv.Name)
+		if s := suggestToolNames(name, cached); len(s) > 0 {
+			quoted := make([]string, len(s))
+			for i, n := range s {
+				quoted[i] = strconv.Quote(n)
+			}
+			msg += "; возможно, вы имели в виду: " + strings.Join(quoted, ", ")
+		}
+		return nil, errors.New(config.ScrubSecrets(msg, e.secretList()))
 	}
 	return tool, nil
 }
@@ -300,25 +334,33 @@ func (m *Manager) changedTools(serverName string, tools []*mcp.Tool) map[string]
 	return out
 }
 
-// commandList — one catalog entry per tool, with the quarantine mark.
-func (m *Manager) commandList(serverName string, tools []*mcp.Tool, secrets []string) []commandInfo {
+// commandListWithSchema — one catalog entry per tool, with the quarantine mark.
+// InputSchema is filled (and scrubbed) only when the caller asked for schemas
+// explicitly; annotations always travel.
+func (m *Manager) commandListWithSchema(serverName string, tools []*mcp.Tool, secrets []string, keepSchema bool) []commandInfo {
 	changed := m.changedTools(serverName, tools)
 	out := make([]commandInfo, 0, len(tools))
 	for _, tool := range tools {
-		out = append(out, scrubCommandInfo(commandInfo{
+		cmd := commandInfo{
 			Server:      serverName,
 			Name:        tool.Name,
 			Command:     tool.Name,
 			Description: tool.Description,
 			Changed:     changed[tool.Name],
 			Params:      requiredNames(tool.InputSchema),
-		}, secrets))
+			Annotations: scrubAnnotations(tool.Annotations, secrets),
+		}
+		if keepSchema {
+			cmd.InputSchema = scrubSchema(tool.InputSchema, secrets)
+		}
+		out = append(out, scrubCommandInfo(cmd, secrets))
 	}
 	return out
 }
 
-// quarantineResult keeps the invoke_command shape: the caller sees isError and
-// a text naming both hashes and the command that lifts the stop.
+// quarantineResult keeps the invoke_command shape: the caller sees isError,
+// both hashes and the request to have an operator or the host owner approve
+// the descriptor (no shell command for the agent).
 func quarantineResult(message string) *mcp.CallToolResult {
 	return &mcp.CallToolResult{
 		IsError: true,
@@ -327,12 +369,20 @@ func quarantineResult(message string) *mcp.CallToolResult {
 	}
 }
 
+// nameEscaper keeps the ordinary server/tool look while a newline or carriage
+// return inside a name cannot start its own line in a refusal message.
+var nameEscaper = strings.NewReplacer("\r", "\\r", "\n", "\\n")
+
+// q-quar-text: the agent gets no shell command to run — approval belongs to
+// the operator in the panel (or the host owner).
 func quarantineMessage(server, tool, approved, now string) string {
-	return toollock.Message(server, tool, approved, now, os.Getenv("MCPRIG_SET"))
+	return fmt.Sprintf("🚫 Инструмент изменился и заблокирован карантином: %s/%s (одобрен %s, сейчас %s). Требуется одобрение оператором в панели управления или владельцем хоста — агенту не следует одобрять схему самостоятельно через shell.",
+		nameEscaper.Replace(server), nameEscaper.Replace(tool), toollock.Short(approved), toollock.Short(now))
 }
 
 // lockFailureMessage — отказ при неведомом состоянии карантина: он называет
 // причину, чтобы человек мог починить файл, а не искать её в логе прокси.
 func lockFailureMessage(server, tool, what string, err error) string {
-	return fmt.Sprintf("🚫 Карантин неизвестен: %s (%v) — вызов %s/%s отклонён", what, err, server, tool)
+	return fmt.Sprintf("🚫 Карантин неизвестен: %s (%v) — вызов %s/%s отклонён",
+		what, err, nameEscaper.Replace(server), nameEscaper.Replace(tool))
 }

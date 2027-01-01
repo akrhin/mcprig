@@ -158,6 +158,7 @@ func (r *Recorder) SetClientLabel(label string) {
 func (r *Recorder) Record(client, server, tool string, d time.Duration, err error) {
 	client = CleanLabel(client)
 	tool = CleanLabel(tool)
+	server = CleanLabel(server)
 	if client == "" {
 		client = "unknown"
 	}

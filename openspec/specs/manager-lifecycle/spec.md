@@ -34,10 +34,20 @@ The manager MUST write `lastState` as `running` after a successful start or
 restart, and as `stopped` on a manual stop, on the stop performed when a server
 is deleted, and on the stop caused by revoking the set's last active key. A
 clean manager shutdown MUST write nothing, so a running set stays `running`.
+A manual stop MUST hold the set lock while it stops the set and writes
+`lastState`, so a concurrent start's `running` is not overwritten.
 
 #### Scenario: Clean shutdown keeps running state
 - **WHEN** the manager shuts down cleanly while a set is running
 - **THEN** the set's `lastState` remains `running`
+
+#### Scenario: A start racing a manual stop keeps running
+- **WHEN** a start finishes while a manual stop for the same set is being recorded
+- **THEN** the final `lastState` is `running` and the set stays running
+
+#### Scenario: Unconfirmed key revocation stops the set
+- **WHEN** revoking one of several keys cannot confirm the updated key list on the running set
+- **THEN** the set is stopped and `lastState` becomes `stopped` so the revoked key no longer works
 
 #### Scenario: Revoking the last key records stopped
 - **WHEN** the last active key of a running set is revoked
@@ -71,7 +81,11 @@ registry `Version` MUST NOT be bumped for the new fields.
 
 `New` MUST acquire the data-directory lock before opening `registry.json`, so a
 second manager on the same data directory fails without reading or writing the
-registry. `Close` MUST release the lock on a clean shutdown.
+registry. `Close` MUST release the lock on a clean shutdown. Every wait on the
+inter-process tools/skills lock MUST be bounded by the smaller of the operation
+deadline and a 10 s local ceiling (autostart, reload, key delivery and
+`pruneLock`), and an expired wait MUST fail or stop the operation instead of
+holding the set lock indefinitely.
 
 #### Scenario: A second manager leaves the registry alone
 - **WHEN** a second manager starts on a data directory already held by another
@@ -207,6 +221,14 @@ start; it MUST NOT report success while the live process kept the old config.
 #### Scenario: Windows reload is restart-needed
 - **WHEN** a running set's config is reloaded on Windows
 - **THEN** `servers.json` is written, the answer is `reloaded:false` with the reason and `restartNeeded:["process"]`, and the new config applies on the next start
+
+#### Scenario: Post-commit reload failures are committed outcomes
+- **WHEN** `servers.json` is committed and a later pre-signal step fails (nonce, `reload.request` write or `SIGHUP`)
+- **THEN** the answer is `200` with `reloaded:false`, `restartNeeded:["process"]` and `конфигурация набора записана, но перезагрузка не применена: …`, not `500`
+
+#### Scenario: Unconfirmed reload acknowledgement names itself
+- **WHEN** the ack wait times out or `reload.status` cannot be read
+- **THEN** the error starts with `применение перезагрузки не подтверждено: …` and keeps the cause
 
 ### Requirement: Sets without an active key do not start
 

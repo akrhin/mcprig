@@ -208,7 +208,7 @@ if [ "$FULL" = 1 ]; then
   fi
 
   say "GUI-приёмка (gui-phase4.cjs)"
-  ACC_BASE="http://127.0.0.1:$PORT" ACC_LOGIN_BASE="http://127.0.0.1:$PORT2" \
+  ACC_BASE="http://127.0.0.1:$PORT" ACC_LOGIN_BASE="http://127.0.0.1:$PORT2" ACC_LOGIN_PASSWORD="$PASS" \
     node scripts/acceptance/gui-phase4.cjs ||
     { tail -20 "$WORK/panel.log" "$WORK/contract-panel.log" >&2; die "GUI-приёмка (gui-phase4.cjs)"; }
 

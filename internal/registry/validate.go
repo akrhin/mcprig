@@ -434,6 +434,9 @@ func (s *Store) buildSet(cur *Set, in map[string]json.RawMessage) (*Set, error) 
 		if !safepath.Name(out.ID) {
 			return nil, invalidf("имя набора: строчные латинские буквы, цифры, дефис и подчёркивание")
 		}
+		if out.ID == "all" {
+			return nil, invalidf("имя набора all зарезервировано: в статистике all означает все наборы")
+		}
 	}
 
 	if name, err := optionalString(in, "name"); err != nil {
@@ -510,6 +513,9 @@ func (s *Store) buildSet(cur *Set, in map[string]json.RawMessage) (*Set, error) 
 		if other.ID != out.ID && other.Port == out.Port {
 			return nil, busyErr{fmt.Sprintf("порт %d занят набором %s", out.Port, other.ID)}
 		}
+	}
+	if s.pendingPorts[out.Port] {
+		return nil, busyErr{fmt.Sprintf("порт %d занят другим созданием", out.Port)}
 	}
 	// Порт из тела при правке: незанятый в реестре ещё не значит свободный в
 	// системе, иначе рестарт набора упадёт уже после записи.
@@ -619,7 +625,22 @@ func (s *Store) buildSet(cur *Set, in map[string]json.RawMessage) (*Set, error) 
 		} else {
 			var sc config.Search
 			if err := json.Unmarshal(raw, &sc); err != nil {
-				return nil, invalidf(`search: ожидался объект {"embeddings_endpoint": "…", "embeddings_model": "…", "rerank_endpoint": "…", "rerank_model": "…", "rerank_key": "…"}`)
+				return nil, invalidf(`search: ожидался объект {"embeddings_endpoint": "…", "embeddings_model": "…", "rerank_endpoint": "…", "rerank_model": "…", "rerank_key": "…", "vector_cache": "…", "query_embed_timeout": "4s", "rerank_timeout": "4s"}`)
+			}
+			// Формат таймаутов проверяем здесь, а не в процессе набора:
+			// опечатка иначе тихо вернула бы умолчание 4s. Пустое значение —
+			// умолчание, "0s" — тоже (его принимает геттер).
+			for _, item := range []struct{ field, value string }{
+				{"search.query_embed_timeout", sc.QueryEmbedTimeout},
+				{"search.rerank_timeout", sc.RerankTimeout},
+			} {
+				value := strings.TrimSpace(item.value)
+				if value == "" {
+					continue
+				}
+				if d, perr := time.ParseDuration(value); perr != nil || d < 0 {
+					return nil, invalidf("%s: %q — нужна длительность Go, например 4s или 0", item.field, item.value)
+				}
 			}
 			// Панель видит rerank_key под маской "***" и возвращает её, правя
 			// остальные поля: маска значит «оставить сохранённый ключ», а не
@@ -632,7 +653,7 @@ func (s *Store) buildSet(cur *Set, in map[string]json.RawMessage) (*Set, error) 
 			}
 			if sc.EmbeddingsEndpoint == "" && sc.EmbeddingsModel == "" &&
 				sc.RerankEndpoint == "" && sc.RerankModel == "" && sc.RerankKey == "" &&
-				sc.VectorCache == "" {
+				sc.VectorCache == "" && sc.QueryEmbedTimeout == "" && sc.RerankTimeout == "" {
 				out.Search = nil
 			} else {
 				out.Search = &sc

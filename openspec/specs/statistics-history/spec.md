@@ -66,10 +66,11 @@ replace the label whole. An empty label MUST fall back to `unknown`.
 
 ### Requirement: Label and text caps
 
-A client label and a tool name MUST be capped at 64 bytes and MUST have control
-characters removed; a cut MUST fall on a rune boundary. The error text kept in
-the tail ring MUST be capped at 512 bytes, cut on a rune boundary and marked
-with an ellipsis.
+A client label, a server label and a tool name MUST be capped at 64 bytes and
+MUST have control characters removed; a cut MUST fall on a rune boundary. The
+error text kept in the tail ring MUST be capped at 512 bytes, cut on a rune
+boundary and marked with an ellipsis; the on-disk `raw.err` is capped at 300
+bytes with the same rule.
 
 #### Scenario: Long label is cut, not rejected
 
@@ -164,7 +165,7 @@ restart does not reset the budget. The current day plus the previous seven MUST
 be kept; all segments of a raw day older than seven days MUST be deleted. A day
 whose raw journal could not be read or whose day file could not be written MUST
 keep its raw segments for a later rotation, and the rotation error MUST be
-returned. Files MUST be `0600` in a `0700` directory.
+returned. Files MUST be `0600` in a `0700` directory. A day file MUST be validated by one shared path (rotation, month rollup and period queries): syntax, required `day`/`month`/`days`/`triples` fields, `triples != nil` (empty `[]` is valid, missing/`null` is not), day matching its filename and month membership. A corrupt, invalid or foreign-day file with raw segments MUST be rebuilt from raw with a warning; raw segments MUST stay byte-identical until the day write succeeds; when the rebuild fails, raw segments MUST be kept and the error returned.
 
 #### Scenario: A call survives a process restart
 
@@ -204,10 +205,35 @@ file MUST be logged and returned, not ignored.
 - **WHEN** rotation runs after midnight
 - **THEN** the finished day gets its `day-YYYY-MM-DD.json` and the raw file stays for the raw window
 
-#### Scenario: A broken day file does not stop rotation
+#### Scenario: A broken day file older than the cutoff is skipped
 
-- **WHEN** one `day-*.json` cannot be parsed while folding
+- **WHEN** a `day-*.json` older than the 30-day cutoff cannot be parsed while folding
 - **THEN** it is skipped with a warning and the remaining days are processed
+
+#### Scenario: A corrupt day file is rebuilt from raw
+
+- **WHEN** rotation finds a corrupt or foreign-day `day-*.json` and raw segments for that day exist
+- **THEN** the day file is rebuilt from raw with a warning; if reading raw or writing the day file fails, the raw segments stay on disk and the error is returned
+
+#### Scenario: Valid JSON with missing or null triples is not a fold
+
+- **WHEN** a day file decodes as JSON with the right date but missing or `null` `triples`, or with a wrong date and different totals
+- **THEN** rotation and queries reject it, rebuild/fallback to raw, and raw segments stay until a valid day file is confirmed
+
+#### Scenario: Empty triples is valid
+
+- **WHEN** a day file carries `"triples": []`
+- **THEN** it is a valid empty fold and is not rebuilt from raw
+
+#### Scenario: Raw is byte-identical after a day write failure
+
+- **WHEN** writing the rebuilt day file fails during rotation
+- **THEN** `Rotate` returns the error and every original raw segment of that day is preserved byte for byte
+
+#### Scenario: An invalid month file is refused
+
+- **WHEN** a month file has a missing/invalid `days` or does not match its month
+- **THEN** month rollup and archive queries reject it with an error instead of counting it
 
 ### Requirement: Month aggregates and retention
 
@@ -290,8 +316,9 @@ and MUST skip files whose name does not parse as a date.
 
 A period query SHALL accept `today`, `7d`, `30d` and `archive`. `today` and `7d`
 MUST read raw journals and report exact percentiles with `approximate: false`.
-`30d` MUST read day files; `archive` MUST read month files plus unfolded day
-files, and both MUST report `approximate: true` with percentiles from histogram
+`30d` MUST read day files; `archive` MUST read month, unfolded day and uncovered
+raw days (each day once); a corrupt day file with raw MUST fall back to raw with
+a warning; both MUST report `approximate: true` with percentiles from histogram
 bucket midpoints. An unknown period MUST be refused.
 
 #### Scenario: 30 days are approximate
@@ -308,6 +335,16 @@ bucket midpoints. An unknown period MUST be refused.
 
 - **WHEN** `period=1h` is requested
 - **THEN** the answer is `400` naming the accepted periods
+
+#### Scenario: A corrupt day falls back to raw
+
+- **WHEN** a `30d` or archive query meets a corrupt day file and raw segments for that day exist
+- **THEN** the day is read from raw with an explicit warning in `errors`
+
+#### Scenario: Archive reads uncovered raw days once
+
+- **WHEN** a long-stopped set has raw days older than the archive start with no month or usable day file
+- **THEN** each such day is counted once using month over day over raw precedence
 
 ### Requirement: Series step
 
@@ -390,6 +427,11 @@ MUST add its `schema` weight.
 - **WHEN** `/api/calls` covers a stopped set with a raw journal
 - **THEN** its last rows are merged with the running sets' tails
 
+#### Scenario: A partly readable journal still returns its rows
+
+- **WHEN** a stopped set's journal is only partly readable
+- **THEN** its readable rows and counters are returned together with `unreachable` and `errors`
+
 ### Requirement: Call history cursor
 
 `before`/`after` MUST bound a row's time strictly — older than `before`, newer
@@ -412,7 +454,8 @@ the sequence is unique only inside one set.
 A running set that does not answer MUST be named in `unreachable` without
 leaking its error text, and the reason MUST be logged at Warn. A stopped set
 whose existing raw journal cannot be read or parsed MUST be named in
-`unreachable` and its local read reason in `errors` (`<set>: <reason>`), with
+`unreachable` and its local read reason in `errors` (`<set>: <reason>`), and its
+readable rows and counters MUST still be returned, with
 the absolute data-directory prefix stripped and secrets masked (relative paths
 stay; the log keeps the full context (paths and cause) with known secrets masked); a
 missing history directory MUST NOT land in `unreachable`. The report MUST carry
@@ -432,6 +475,45 @@ missing history directory MUST NOT land in `unreachable`. The report MUST carry
 
 - **WHEN** two sets report refused calls
 - **THEN** the answer's `throttled` is their sum
+
+### Requirement: Local refusals in statistics
+
+Local refusals of `invoke_command` and `invoke_many` entries before the upstream call MUST be recorded in `Stats.Record` and `raw` as `failed: true`, at most one record per refusal and never duplicated by an upstream call. `err`/`Tail.Message` SHALL be `<reason>: <scrubbed cause>` from a closed list of twelve reasons, and `ServiceCall` MUST be excluded. A client `context.Canceled` and a dial off the budget MUST NOT be recorded.
+
+#### Scenario: Twelve reasons and label rules
+
+- **WHEN** a local refusal is recorded
+- **THEN** the `reason` is one of `strict_args`, `invalid_args`, `unknown_server`, `server_unavailable`, `policy_denied`, `quarantine`, `unknown_tool`, `tool_catalog`, `preflight`, `rate_limit`, `slot_timeout`, `timeout`; `strict_args` and early top-level `invalid_args` record as `mcprig`/`invoke_command`, a batch-wide refusal as `mcprig`/`invoke_many`, and entries under their own server/tool; an expired budget on a dial before `CallTool` is one `timeout: ` record while a dial off the budget is not recorded
+
+#### Scenario: Input limits are fixed messages
+
+- **WHEN** input `server` exceeds 256 bytes or `command_name` exceeds 512 bytes
+- **THEN** it is refused as `invalid_args` with `server слишком длинный (максимум 256 байт)` or `command_name слишком длинный (максимум 512 байт)`, without echoing the string, also for `invoke_many` entries
+
+#### Scenario: One refusal, one record
+
+- **WHEN** `invoke_command` or an `invoke_many` entry is refused locally by preflight, quarantine, policy, rate limit, slot timeout or the call budget
+- **THEN** the tail and raw journal get exactly one `failed: true` record with `<reason>: <scrubbed cause>` and no second record from an upstream call
+
+#### Scenario: Service calls and cancellations are not counted
+
+- **WHEN** a call is flagged `ServiceCall` or cancelled by the client (`context.Canceled`) before or during preparation
+- **THEN** no counter, tail row or raw line is written
+
+#### Scenario: Fields are masked and bounded
+
+- **WHEN** a refusal message or label carries a secret of the set or over-long server/tool names
+- **THEN** `msg`/`error`, `server`, `tool` and `client` are masked with the whole set's secrets and OAuth, `server`/`tool`/`client` are cleaned to at most 64 bytes, and input over 256/512 bytes answers with the fixed short message without echoing it
+
+#### Scenario: Timing and percentiles
+
+- **WHEN** a local refusal is recorded for `invoke_command` or an `invoke_many` entry
+- **THEN** `raw.ms`/`Tail.ms` is the wait from handler entry (entry start after batch parsing for `invoke_many`), and the tool's `latencies` sample includes that refusal wait
+
+#### Scenario: Known partial-secret limit
+
+- **WHEN** a longer secret is cut at the 8192-byte scan bound before matching in `msg`/`label`
+- **THEN** tails of secrets of 4+ bytes are trimmed (`trimPartialSecretSuffix`), while a partial prefix of a longer secret cut before scanning remains a documented limitation
 
 ## Sources
 

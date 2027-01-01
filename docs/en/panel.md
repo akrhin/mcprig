@@ -8,7 +8,7 @@ both is checked.
 
 `mcprig panel` serves the registry and a single-page dashboard from the same
 binary. The UI is embedded (`web/`), has no build step, and runs with a strict
-CSP: no inline scripts or styles.
+CSP: no inline styles, and one static login script allowed by hash.
 
 ![mcprig panel](../../design/ui/panel.png)
 
@@ -16,19 +16,19 @@ CSP: no inline scripts or styles.
 
 | area | contents |
 | --- | --- |
-| top bar | breadcrumbs `mcprig / <page or set>`, the MCP endpoint of the open set with a copy button, the appearance menu — **theme** (Default or Windows 98) and the colour scheme of that theme — the interface language, and a static `admin` chip that is hidden on narrow screens |
+| top bar | breadcrumbs `mcprig / <page or set>` (hidden on narrow screens, ≤640 px), the MCP endpoint of the open set with a copy button, the appearance menu — **theme** (Default or Windows 98) and the colour scheme of that theme — the interface language, a **Logout** button shown only in password modes (`password`, `proxy+password`) and hidden in `proxy`/`none`, and a static `admin` chip that is hidden on narrow screens |
 | left rail | all sets as name plus `:port · state` and a state dot; **+ New set** |
 | pages | **Overview** at `#/`, **Sets** at `#/sets`, **Statistics** at `#/stats/<period>`, **All servers** at `#/servers` and **Variables** at `#/vars`, as pills at the top of the content; a set keeps `#/set/<id>` and each of its tabs has its own address, so a reload, a back button and a shared link all land where they should |
 | sets page | the list of sets at `#/sets`: name with `:port`, state, the number of servers and of keys; a row opens the set. An address that names no set — the bare `#/sets` or a route the panel does not know — lands here, not on the set that was open last; deleting the open set lands here too, not on a neighbour |
-| host overview | what the daemon is serving right now: sets running and sets stopped, servers ok, not checked and failing, tools waiting for approval, calls and error rate over the last 7 days, and the size and retention of `/tool-out` as a dash — the API has no field for it, so the panel says so instead of guessing. Under the tiles: every set by last call with its state and the daemon's reason, and the latest calls of all sets; a row opens that set. On a phone each call reads as a card — time and status, set and server, tool and duration — while the sets list keeps its columns |
-| set head | name, port chip, state badge, **Import / Export**, **Prompt**, **Restart**, **Start/Stop**, and the red **Delete set** that removes the set and its directory; under them the key prefix with its `key:<mark>` label, the number of servers and tools plus the `list_commands` weight (bytes, tokens) |
-| tabs | **Overview**, **Servers**, **Keys**, **Tools**, **Search**, **Skills**, **Calls** and **Logs** of the open set, at `#/set/<id>`, `#/set/<id>/servers`, `…/keys`, `…/tools`, `…/search`, `…/skills`, `…/calls` and `…/logs`; an unknown tab opens **Overview**, a tab click adds a history entry, and the back and forward buttons walk through the tabs |
-| KPIs | calls, error rate, p50 and p95 of the selected set over the last 7 days, under the tiles of the set **Overview** |
+| host overview | what the daemon is serving right now: sets running and sets stopped, servers ok, not checked and failing, tools waiting for approval, calls and error rate over the last 7 days, and the size and retention of `/tool-out` as a dash — the API has no field for it, so the panel says so instead of guessing. Under the tiles: every set by last call with its state and the daemon's reason, and the latest calls of all sets; a row opens that set. A partial or failed call history keeps readable rows with a warning and shows `Calls are unavailable` instead of `No calls yet` when none could be read; KPIs keep their own error separately, and a language switch keeps both. On a phone each call reads as a card — time and status, set and server, tool and duration — while the sets list keeps its columns |
+| set head | name, port chip, state badge, **Import / Export**, **Prompt**, **Restart**, **Start/Stop**, and the red **Delete set** that removes the set and its directory; under them the key prefix with its `key:<mark>` label and its **Copy key prefix** button (the label and tooltip say it copies the 8-character prefix), the number of servers and tools plus the `list_commands` weight (bytes, tokens) |
+| tabs | **Overview**, **Servers**, **Keys**, **Tools**, **Search**, **Skills**, **Calls** and **Logs** of the open set, at `#/set/<id>`, `#/set/<id>/servers`, `…/keys`, `…/tools`, `…/search`, `…/skills`, `…/calls` and `…/logs`; an unknown tab opens **Overview**, a tab click adds a history entry, the back and forward buttons walk through the tabs, and on narrow screens opening a tab or a direct route scrolls the active tab into view |
+| KPIs | calls, error rate, p50 and p95 of the selected set over the last 7 days, under the tiles of the set **Overview**. When the history cannot be read the tiles show dashes and a warning; a partial history keeps readable numbers with a warning, and a real zero is shown only after a complete successful read; a language switch keeps the error state |
 | servers of the set, on the **Servers** tab | name with a second line (daemon error, isolation, description), type, health, tool count, last request, **Check**, **Log**, **Tools**, **Edit** and the **×** that detaches the server from the set; under the table sit the registry picker and **add to set** |
 | all servers page | the whole registry of the host: name with the daemon's reason on the second line, type, health, tool count from the set catalog or the last **Check**, the sets the server belongs to, and **Check**, **Authorize**, **Log**, **Edit** and the **×** that deletes it from the registry; **Add server** sits in the head |
-| import and export | the **Import / Export** dialog: the whole registry or one set as JSON, with **Download JSON** and **Copy**; import from a JSON file or a pasted `mcpServers` object — the preview names the servers that will be added, sets found in the file are skipped with a note (sets are made in the panel), and `env` and `headers` go out and come in as written; export also keeps `permissions` and `expose`, so a backup restores the policy |
-| calls table | time, server, tool, client, milliseconds, status; search box and **errors only**. Meta-tools (`list_servers`, `list_commands`, `describe_commands`) appear here too, as server `mcprig`; a failure shows its reason next to the status, the full text in a tooltip |
-| statistics page | the period (today, 7 days, 30 days, archive) in the hash (`#/stats/<period>`), and the server, tool, client and set filters in the query (`s-set`, `s-server`, `s-tool`, `s-client`; `s-set=all` means all sets) with **reset**. Reload, back and forward restore the filters, a shared link remembers the slice, and the old `mcprig.stats.*` localStorage keys are removed at startup. Totals and the series. The first answer arrives as soon as the sets are known, so a direct `#/stats/<period>` link is filled at once instead of waiting for the 15 s tick; the set filter follows the rail until chosen explicitly (see below) |
+| import and export | the **Import / Export** dialog: the whole registry or one set as JSON, with **Download JSON** and **Copy**; import from a JSON file or a pasted `mcpServers` object — the preview names the servers that will be added, sets found in the file are skipped with a note (sets are made in the panel), and `env` and `headers` go out and come in as written; export also keeps `permissions` and `expose`, so a backup restores the policy. Import reloads the registry export afterwards and invalidates any in-flight registry export request, so a stale pre-import response cannot overwrite the post-import snapshot; while the registry loads or fails, both export buttons are disabled and the dialog note shows loading or the error |
+| calls table | time, server, tool, client, milliseconds, status; search box and **errors only**. Meta-tools (`list_servers`, `list_commands`, `describe_commands`) appear here too, as server `mcprig`; a failure shows its reason next to the status, the full text in a tooltip. A set whose journal cannot be read shows `Calls are unavailable` with the reason, a partially readable history keeps its rows with a `Showing partial data` warning, and switching language keeps the error state; loading older calls merges `errors` and `unreachable` from every page, keeps readable rows, and a failed or partially readable page does not end the history or hide **Load older calls**; no matches in the loaded page say so and keep **Load older calls** |
+| statistics page | the period (today, 7 days, 30 days, archive) in the hash (`#/stats/<period>`), and the server, tool, client and set filters in the query (`s-set`, `s-server`, `s-tool`, `s-client`; `s-set=all` means all sets, while `s-set=id:all` selects a legacy set whose id is `all`) with **reset**. Unavailable, loading, partial and truly empty history are different on screen: unread history shows `Data unavailable` with no numbers, partial history keeps readable numbers with the affected files listed, and switching language keeps that state. Reload, back and forward restore the filters, a shared link remembers the slice, and the old `mcprig.stats.*` localStorage keys are removed at startup. Totals and the series. The first answer arrives as soon as the sets are known, so a direct `#/stats/<period>` link is filled at once instead of waiting for the 15 s tick; the set filter follows the rail until chosen explicitly (see below) |
 | variables page | every `${NAME}` your servers reference with whether a value is set and where it comes from, a form that writes a value, and the **×** that forgets it |
 | logs tab | the log tail of the set with **refresh**; it is a tab, not a drawer, so the log keeps its place in the address `#/set/<id>/logs` |
 | footer | the status bar: `M servers` of the registry, `mcprig <version>` and the time it was updated. The sets and how many are running are the line at the bottom of the left rail — `N sets · M running` |
@@ -180,10 +180,29 @@ through. The first log request
 after a cold or unresponsive OpenBao can therefore take seconds, and an outage
 longer than the store timeout leaves the value unresolved, so a key the process
 already wrote stays visible — fail-open, not a leak of the store. The mask covers
-`env` and `headers` values of 8 characters or more with no name filter, plus what
-is substituted from `${VAR}` into `url`, `command` and `cwd`; a secret typed
-literally into `url` or `command` is not masked, so use `${VAR}`. It also masks
-the server's OAuth `clientSecret` and stored access and refresh tokens — every
+`env` and `headers` values that are actual secrets — a secret-named key (split
+into words on `_`, `-`, `.` and camelCase; `pass`, `passphrase`, `passcode`,
+`pwd`, `pw`, `password`, `token`, `secret`, `key`, `auth`, `cookie`, `sig`,
+`credential` and the like; glued ALL-CAPS suffixes included, with
+`COMPASS`/`BYPASS`/`SURPASS`/`TRESPASS`/`WINDPASS` exempt and attribute names
+like `AUTH_MODE`/`COOKIE_PATH` left visible) from 4 characters (scheme words
+`token`/`basic`/`digest`/`bearer` included), credentials or secret query
+parameters in a URL (password, token username/path segment including a UUID
+username but not a UUID in the path, JDBC/opaque URLs with host and database
+kept, malformed-URL raw fallback, short password masks the full URL),
+scheme-less DSN (a short password masks the contextual `user:pass` pair, not
+the bare word) and `key=value` connection-string passwords, cookie pairs and
+`Authorization` schemes (a short `Bearer abc` masks the full line, not bare
+`abc`), JWTs under benign names, or a random-token shape (UUID/host/IP
+excluded) — plus what is substituted from `${VAR}` into `url`, `command` and
+`cwd`; benign modes, paths, hosts, collection names and public URLs stay
+visible, and a secret typed literally into `url` or `command` is not masked, so
+use `${VAR}`. Standard cookie attributes (`Path`, `Domain`, `Expires`, `Max-Age`,
+`SameSite`, `Secure`, `HttpOnly`, `Priority`, `Partitioned`) are not treated as
+secrets and stay readable, while cookie pairs (normalized `name=value`) whose
+pair or value is at least 4 characters, and the whole cookie string, are masked. A skill whose frontmatter repeats an explicit secret is refused,
+not masked; benign frontmatter stays visible verbatim. It also masks the
+server's OAuth `clientSecret` and stored access and refresh tokens — every
 non-empty value regardless of length, including recent generations kept while
 an in-flight request may still return an old token.
 
@@ -201,7 +220,9 @@ entries of tools the server no longer lists are marked stale and hidden on the
 next listing, so the tab keeps one row per live server × tool pair. A search
 field (`#tools-q`) filters the list by tool or server name, case-insensitively,
 and combines with the **Server** filter; opening the tab from a server's
-**Tools** button resets the search as well.
+**Tools** button resets the search as well. An empty catalog says `No tools yet`;
+when the filters match nothing the tab says they match no tools and suggests
+clearing the search or picking another server.
 
 The **All servers** page shows isolation on the second line of a row: `bwrap`
 when the sandbox is applied, `no isolation` in warning colour when
@@ -216,7 +237,7 @@ issue form carries a **Profile** select (empty means no profile); one
 `POST /api/sets/<id>/keys` carries both the label and the chosen profile as
 `{"label":…,"profile":…}`, a `400` from the daemon (an unknown profile) is shown
 in the tab itself and the form stays as it is, and every key row shows its
-profile as a badge. A set without profiles keeps the form as it was. The label of
+profile as a badge. A set without profiles keeps the form as it was. Switching the interface language keeps the selected profile; if that profile disappeared from the set (including when the set's `profiles` list became empty), the select keeps it as a disabled option with a warning, the warning survives a language switch, and issuing is refused until **no profile** or another profile is chosen explicitly or the form is reset. The label of
 an existing key is edited in place: the row has a label field and a **Save**
 button that appears once the value differs from the stored one; the panel sends
 `PATCH /api/sets/<id>/keys/<key>` with `{"label":…}`, redraws the list and shows
@@ -338,7 +359,7 @@ The record goes into the set's registry entry; a running set applies it without
 a restart, and a stopped set picks it up on its next start. If the process
 refuses the change, its reason is shown in the form and the registry keeps the
 edit. A partial `search` object is accepted: `vector_cache` alone is stored and
-survives a partial update.
+survives a partial update. Unsaved Search fields survive an interface language switch (they are cleared on save or when the set changes).
 
 `rerank_key` is stored in the registry, and the form always leaves the field
 empty: the placeholder says the key is stored, and saving an empty field keeps
@@ -427,10 +448,22 @@ while the last approved copy stays in `skills`
 ([skills.md](skills.md#approved-copies)); **approve all** appears while any row
 is pending and approves every changed row at once. **approve** sends
 `POST /api/sets/<id>/skills/approve` with `{"server":…,"skill":…}` —
-`{"all":true}` for **approve all** — the list is read again and the row turns
-`approved`; the record is written with `approvedBy: "panel"`. The table shows
-what the set process recorded, so a set without a data directory
-(`MCPRIG_DATA_DIR`) has no rows.
+`{"all":true}` for **approve all** — the approval is written with
+`approvedBy: "panel"` and a running set is reloaded synchronously: the answer
+waits for confirmation within a 10 s total budget (the 3 s reload budget plus
+7 s for the set lock and the configuration writes, so a concurrent start, stop
+or restart holding the lock counts against it), the list is read again and the row turns `approved`. If
+the set does not confirm the reload — refusal, failure, or the budget running
+out — the answer stays `200`, the approval stays recorded in
+`skills.lock.json`, and the panel shows the scrubbed `reloadError` in the
+Skills error line; the server appends a hint that the approval is recorded and
+the set has to be reloaded. A stopped set has nothing to reload and answers
+without `reloadError`. Repeating **approve** on an already approved skill is
+`409` (`нечего одобрять: …`), while `{"all":true}` with nothing changed
+answers `200` with an empty `approved`; to apply a recorded approval, reload
+the set with `POST /api/sets/<id>/reload` or restart it with the **Restart**
+button (`POST /api/sets/<id>/restart`). The table shows what the set process
+recorded, so a set without a data directory (`MCPRIG_DATA_DIR`) has no rows.
 
 Files can still be added and changed on the host, and a reload (or the set's
 next start) makes the set serve them. [skills.md](skills.md#validation-and-limits)
@@ -489,9 +522,25 @@ polling forever, and a wrong set or server name is `404`.
 | --- | --- |
 | redirect URI | `http(s)://<panel host>:<panel port>/oauth/callback` — `https` when the panel serves TLS itself, otherwise `http`; `MCPRIG_PUBLIC_URL` wins when set |
 | callback route | public: the browser carries no panel session, `state` is the key; `state` is one-time — the first callback consumes it, a repeated or unknown state answers `400` with no success page, and a code that cannot be delivered to the waiting login answers `409` (`код авторизации уже обработан или вход завершён — начните вход заново`); the success page is shown only after delivery |
-| token file | `<data dir>/sets/<set>/oauth.json`; a `null` entry counts as no token, and a corrupt or unreadable `oauth.json`/`oauth-clients.json` is logged with Warn and treated as no saved token |
-| after success | the set restarts itself, so the token is picked up |
+| token file | `<data dir>/sets/<set>/oauth.json`; a `null` entry counts as no token, and a corrupt or unreadable `oauth.json`/`oauth-clients.json` is logged with Warn and treated as no saved token; written only while the login's set instance is still current |
+| after success | the set restarts itself, so the token is picked up — only when the same set instance is still current |
 | give up after | 10 minutes |
+
+The background login is bound to the set's current instance (`Set.Instance`),
+not only to its id. Starting a login rechecks the instance and publishes
+`pending` under the same per-set lock, so a delayed POST from an old instance
+answers `404` and cannot overwrite a new instance's pending flow. Under that
+lock the instance is checked before `oauth.OpenStore` (a stale login creates no
+set directory and runs no `MkdirAll`/`ProtectFile`), `oauth.OpenStore` itself
+runs inside the critical section so DELETE/CREATE waits for it, the check is
+repeated after opening, and it is checked again before saving tokens or client
+registration (`oauth.json` and `oauth-clients.json` are both guarded) and
+before restarting the set. A login that finishes after the set was deleted and
+recreated with the same id cannot write either token file or restart the new
+set; it ends with an error. Flow state is keyed by the instance: the new set's
+status is `idle` after DELETE/CREATE, completion of an old flow cannot overwrite
+a new instance's pending flow, and the new set never inherits the old OAuth
+account from a stale login.
 
 The redirect address is the one the panel is opened at, so it must be reachable
 from the browser. The built address brackets an IPv6 literal, replaces a
@@ -589,11 +638,15 @@ store only, a write committed but not durable — is `500` with `partial: true`
 and the scrubbed cause in `error` along with `cleanupError` or
 `durabilityError`, while the panel log gets the full context (paths and cause)
 with known secrets masked. A durability
-error on a set edit, start or reload is not a `500`: the committed file is
+error on a set edit, start, reload or key revocation is not a `500`: the committed file is
 already on disk, the operation continues, and the response/set view carries
 `durabilityError` (scrubbed) while the log gets the full context (paths and
 cause) with known secrets masked; the registry's
-in-memory state follows the committed registry file. Every client-visible error
+in-memory state follows the committed registry file. On key revocation the
+applied revocation still delivers the new key list or stops the last-key set,
+answers `200` with the usual fields and the scrubbed `durabilityError`, and logs
+a WARN; an error before the registry commit remains a failed request that
+applies nothing. Every client-visible error
 field in these routes — `error`, `reason`, `reloadError`, `durabilityError`,
 `cleanupError`, `failed` maps, `remoteError` and history `errors` — has the
 absolute data-directory prefix stripped and the set's secrets masked (relative
@@ -606,21 +659,31 @@ reason `*** детали ошибки скрыты (короткий секре�
 escaped or in-token form of the value is returned. Structured env answer fields
 (`name`, `set`, `removed`, `source`, `partial`, `durabilityError`, `error`) and
 log fields (`msg`, `name`, `source`, `status`, `err`) stay; values of 8 bytes or
-more keep `***` masking with the full context of paths and cause. The wide
-`env`/`headers` inventory drops values shorter than 8 bytes; prompt, browse,
-tools, skills, search and OAuth paths keep their `***` masking in place without
-the generic replacement.
+more keep `***` masking with the full context of paths and cause. That 8-byte
+rule is specific to env-route errors; the `env`/`headers` secret inventory
+(prompt, browse, tools, skills, search) selects actual secrets — secret-named
+values from 4 characters (passphrase, pw/pwd, glued ALL-CAPS suffixes and scheme
+words `token`/`basic`/`digest`/`bearer` included; `AUTH_MODE`/`COOKIE_PATH`
+attributes excluded), URL credentials (UUID username but not UUID path,
+JDBC/opaque URLs with host and database kept), short DSN pairs and `Bearer`
+lines without the bare word, DSN and connection-string passwords, token
+usernames/path segments, cookie pairs and `Authorization` schemes, JWTs under
+benign names, random-token shapes — and masks 4–7-character secrets only as
+whole tokens, leaving benign values and values under 4 characters visible; a
+skill frontmatter repeating an explicit secret is refused, not masked. Those
+paths and OAuth keep their `***` masking in place without the generic
+replacement.
 
 | method and path | purpose |
 | --- | --- |
 | `GET /healthz` | public liveness probe |
 | `GET /` | panel (redirects to `/login` when auth is on and there is no session) |
 | `GET /login`, `POST /api/login`, `POST /api/logout` | session login |
-| `GET /api/state` | servers, sets, `firstPort` and `version` of the running binary (the footer prints it) — the first paint. A set's `keyMark` is the label its primary key carries in the statistics: the key's label when it has one, otherwise `key:<mark>`; empty for an open set. `env`, `headers` and `oauth.clientSecret` values in these `servers` are masked as `***` when the key name is sensitive (`authorization`, `token`, `key`, `secret`, `password` and compound or plural forms) or the value carries an explicit secret shape: a known token prefix (`sk-`, `ghp_`, `ghs_`, `glpat-`, `arc_`, `xoxb-`, `AKIA`, `eyJ`), credentials in an address (`scheme://user:pass@host` or a DSN `user:pass@host`) or a long high-entropy token. URLs without credentials, absolute paths, `host:port`, hostnames, IP addresses, numbers and plain words stay literal, while keys and map shape are preserved |
-| `GET /api/sets`, `POST /api/sets` | list and create sets; a new closed set returns its token once in the `201` body. With `autostart`, a failed start answers the start's status instead — `409` for a port or state conflict, `500` otherwise — and the body still carries the set view, its `token` and an `error`; the set stays in the registry, stopped. A port named in the body and already taken by a process is refused earlier, before the record exists: `409` with `порт N занят процессом — выберите другой` and only `error` in the body — no set view, no token, nothing to stop. A set id is lowercase latin letters, digits, hyphen and underscore (`my-lab`); a name outside the pattern is `400` with that rule in the message — the backend no longer renames it silently, and a client-supplied `id` is `400` for the same reason. `POST` takes the independent flags `autostart` and `resume`; the answer carries `resume` (and `autostart`) and never `lastState` |
-| `PUT /api/sets/<id>`, `DELETE /api/sets/<id>` | update and delete (stops it). Deletion is atomic with start and restart: a start or restart that races the delete either runs and is stopped by it, or answers `404`, so the deleted set leaves no orphan process or occupied port. If the set directory cannot be removed, the set is deleted from the registry and stopped anyway, and the answer is `500` with `ok: false`, `partial: true`, `error` and `cleanupError`, naming the remaining `sets/<id>` directory and bearer key; paths under the data directory are stripped and the set's secrets masked. The edit is written before it is applied, so a failed apply is never a 500: a restart that did not come back is `failed` (`{"<id>":"<cause>"}`) next to the set view, and a process that refused a reload reports it in the view's `reloadError`, so the panel does not show a saved edit as lost. A committed `servers.json` write whose directory fsync failed keeps the edit and adds `durabilityError` (scrubbed) to the view. A change of `port`, or a new `${VAR}` brought by a new server, restarts the set; `open` reaches the live listener by reload. A `token` in the body replaces the primary key and creates one when the set has no active key. `POST /api/sets` and `PUT /api/sets/<id>` reject `requestTimeout` and `healthMonitor` with `400`: they are not set fields but manager constants the manager writes into `servers.json` (see `architecture.md`). `GET /api/sets` and `GET /api/state` return `autostart` and `resume`; `lastState` is manager state and is never returned. Changing `autostart` or `resume` writes the registry and does not restart the set |
-| `POST /api/sets/<id>/start`, `/stop`, `/restart` | lifecycle |
-| `POST /api/sets/<id>/reload` | apply `servers.json` without a restart: `{"reloaded":true,"generation":N,"applied":[…],"restartNeeded":[…],"error":"…","durabilityError":"…"}`. A stopped set answers `{"reloaded":false,"reason":"набор не запущен"}` and the file is written anyway. A non-empty `restartNeeded` or a set `error` gives `reloaded:false` with the cause in `reason`; a set that stopped between the running check and the reload, or a manager that is closing, answers `200` with `reloaded:false` and that cause, and `500` stays for a write failure. On Windows `SIGHUP` cannot be delivered, so a reload of a running set writes the file, reports `restartNeeded: ["process"]` and answers `reloaded:false` with the reason — the config applies on the next start. A committed `servers.json`/`reload.request` write without confirmed durability still sends `SIGHUP` and waits for the ack, answering `200` with `durabilityError` (scrubbed) instead of `500` |
+| `GET /api/state` | servers, sets, `firstPort` and `version` of the running binary (the footer prints it) — the first paint; `authMode` is `none`, `proxy`, `password` or `proxy+password` (the panel shows **Logout** only for the two password modes). A set's `keyMark` is the label its primary key carries in the statistics: the key's label when it has one, otherwise `key:<mark>`; empty for an open set. `env`, `headers` and `oauth.clientSecret` values in these `servers` are masked as `***` when the key name is sensitive (`authorization`, `token`, `key`, `secret`, `password`, `passphrase`, `passcode`, `pwd`, `pw`, `credential` and compound or plural forms) or the value carries an explicit secret shape: a known token prefix (`sk-`, `ghp_`, `ghs_`, `glpat-`, `arc_`, `xoxb-`, `AKIA`, `eyJ`), credentials in an address (`scheme://user:pass@host` or a DSN `user:pass@host`) or a long high-entropy token. URLs without credentials, absolute paths, `host:port`, hostnames, IP addresses, numbers and plain words stay literal, while keys and map shape are preserved |
+| `GET /api/sets`, `POST /api/sets` | list and create sets; a new closed set returns its token once in the `201` body. With `autostart`, a failed start answers the start's status instead — `409` for a port or state conflict, `500` otherwise — and the body still carries the set view, its `token` and an `error`; the set stays in the registry, stopped. A port named in the body and already taken by a process is refused earlier, before the record exists: `409` with `порт N занят процессом — выберите другой` and only `error` in the body — no set view, no token, nothing to stop. A set id is lowercase latin letters, digits, hyphen and underscore (`my-lab`); a name outside the pattern is `400` with that rule in the message — the backend no longer renames it silently, and a client-supplied `id` is `400` for the same reason. The id `all` is reserved for new sets (`400` with the reason); an existing registry record with id `all` still loads and can be updated. `POST` takes the independent flags `autostart` and `resume`; the answer carries `resume` (and `autostart`) and never `lastState` |
+| `PUT /api/sets/<id>`, `DELETE /api/sets/<id>` | update and delete (stops it). Deletion is atomic with start, restart and a recreate of the same id: a start or restart that races the delete either runs and is stopped by it, or answers `404`, so the deleted set leaves no orphan process or occupied port; the delete holds the set lock through stop, directory removal and forgetting the process generation, so a new set with the same id is not torn down by the old delete and an old generation's forget leaves the new process alone. Each registry set carries an in-memory instance generation: a reload or STOP from an old snapshot answers `404`. A partially deleted set's leftovers, `oauth.json` included, are removed under the same lock before a new set with that id is published; that cleanup runs without holding the global registry lock, so reading the registry, reloading or revoking keys of other sets does not wait for it, and the validated id and port stay reserved with conflicts re-checked before publish; if that cleanup fails, creation answers `409` and the old OAuth store is not inherited. If the set directory cannot be removed, the set is deleted from the registry and stopped anyway, and the answer is `500` with `ok: false`, `partial: true`, `error` and `cleanupError`, naming the remaining `sets/<id>` directory and bearer key; paths under the data directory are stripped and the set's secrets masked. The edit is written before it is applied, so a failed apply is never a 500: a restart that did not come back is `failed` (`{"<id>":"<cause>"}`) next to the set view, and a process that refused a reload reports it in the view's `reloadError`, so the panel does not show a saved edit as lost. A committed `servers.json` write whose directory fsync failed keeps the edit and adds `durabilityError` (scrubbed) to the view. A change of `port`, or a new or changed `${VAR}` in any server field (including `env`, HTTP `headers` and `skillsDir`), restarts the set; `open` reaches the live listener by reload. A `token` in the body replaces the primary key and creates one when the set has no active key. `POST /api/sets` and `PUT /api/sets/<id>` reject `requestTimeout` and `healthMonitor` with `400`: they are not set fields but manager constants the manager writes into `servers.json` (see `architecture.md`). `GET /api/sets` and `GET /api/state` return `autostart` and `resume`; `lastState` is manager state and is never returned. Changing `autostart` or `resume` writes the registry and does not restart the set |
+| `POST /api/sets/<id>/start`, `/stop`, `/restart` | lifecycle; the manual stop records `lastState: "stopped"` under the set lock, so a concurrent start is not overwritten |
+| `POST /api/sets/<id>/reload` | apply `servers.json` without a restart: `{"reloaded":true,"generation":N,"applied":[…],"restartNeeded":[…],"error":"…","durabilityError":"…"}`. A stopped set answers `{"reloaded":false,"reason":"набор не запущен"}` and the file is written anyway; if the set was deleted or recreated with a new instance before the reload acquired the set lock, the answer is `404` and no set directory is recreated. Cancellation before the `servers.json` write returns the cancellation and writes nothing; once the write has committed, any error before the signal — cancellation, an unsupported signal, nonce/marker failure, `reload.request` write or `SIGHUP` failure — returns a committed outcome (`200` with `reloaded:false`, `restartNeeded: ["process"]`, error `конфигурация набора записана, но перезагрузка не применена: …`), never a bare cancellation or `500`, and does not roll back. An unconfirmed acknowledgement starts its error with `применение перезагрузки не подтверждено: …`. A non-empty `restartNeeded` or a set `error` gives `reloaded:false` with the cause in `reason`; a set that stopped between the running check and the reload, or a manager that is closing, answers `200` with `reloaded:false` and that cause, and `500` stays only for a failure before `servers.json` commits. On Windows `SIGHUP` cannot be delivered, so a reload of a running set writes the file, reports `restartNeeded: ["process"]` and answers `reloaded:false` with the reason — the config applies on the next start. A committed `servers.json`/`reload.request` write without confirmed durability still sends `SIGHUP` and waits for the ack, answering `200` with `durabilityError` (scrubbed) instead of `500`. The same `reloadBudget` bounds one snapshot of the set and its servers (a single bounded registry-lock acquire) before the set lock and the fresh snapshot under it, and a running set's runtime reread under that same deadline: when a registry write holds the registry lock past the operation deadline, the reload answers a bounded scrubbed `500` (`не удалось применить перезагрузку набора <id>: context deadline exceeded`) without rereading the registry or waiting on the registry lock again; the stopped branch builds `servers.json` from the snapshot's servers |
 | `GET /api/sets/<id>/servers` | per-server health for one set |
 | `GET /api/sets/<id>/logs?lines=N` | log tail (default 200 lines) |
 | `GET /api/sets/<id>/servers/<name>/logs` | one downstream's log lines, oldest first: a `— запуск <date time> —` marker opens each run of the process, an unreadable tail or an unreadable set log adds `error` (joined when both fail; absent means the server simply wrote nothing and the set log was readable), and secrets of the set's servers are masked as `***` |
@@ -629,26 +692,26 @@ the generic replacement.
 | `GET /api/sets/<id>/skills` | `{"enabled":…,"dir":…,"skills":[…],"counts":{"embedded":…,"dir":…,"server":…,"downstream":…,"pending":…,"approved":…},"errors":[…],"lock":[…]}` — the set's own inventory (embedded rows plus the data directory), the skills its servers contribute and the downstream quarantine records. A `skills` row carries `origin` (`embedded`, `set` or `dir`) and `editable` (false for embedded and for a server row), plus `server` and `active` on a `dir` row and the usual `name`, `description`, `uri`, `resources`, `size`, `error`; `errors` carries directory refusals only — a broken skill's reason is in that row's `error`; a server's entry is led by its name and absolute data-dir paths stripped. The path is validated with the canonical `skills.dir` rules, a containment check and an `os.Root` stat inside the set directory; the same open root then reads the directory without reopening the path, so a symlink swapped in between the check and the read cannot escape. An invalid or escaping value answers `400`, and a symlink that escapes is reported in `errors` and not read. A `lock` row carries `origin` (`copy` or `live`), `pending` and `source` (`dir` or `extension`) next to `server`, `skill`, `hash` (as the set saw it last), `approvedHash` and `state` (`ok`, `changed`) |
 | `POST /api/sets/<id>/skills` | create a data-dir skill: `{"name":"my-skill","description":"…","body":"…","resources":[{"path":"notes.txt","contentBase64":"…"}]}` → `201` with `{"skill":"my-skill","saved":true,"reloaded":…}`; an existing name is `409`, a name that fails the rules — or `approve` — is `400`, and an unknown body field is `400` (`json: unknown field "…"`) instead of a silent drop. A mutation that loses the race with set deletion answers `404` (`набор <id> не найден`) and does not recreate the set directory. A running set is reloaded without a restart |
 | `GET /api/sets/<id>/skills/<name>` | one data-dir skill for the editor: `{"name":…,"description":…,"body":…,"resources":[{"path":…,"contentBase64":…}]}`; an absent skill is `404`; a missing set directory and a missing skills directory are distinct `404` messages (`каталог набора <id> не найден` / `каталог скиллов <dir> не найден`) |
-| `PUT /api/sets/<id>/skills/<name>` | replace that skill: same body without `name` (it is ignored — the URL name wins), resources replace the previous set, extra files are removed; `200` with `{"skill":…,"saved":true,"reloaded":…}`. Validation matches create, including the `400` on an unknown body field; an absent skill is `404`, and a mutation racing set deletion is `404` without recreating the directory |
+| `PUT /api/sets/<id>/skills/<name>` | replace that skill: same body without `name` (it is ignored — the URL name wins), resources replace the previous set, extra files are removed; `200` with `{"skill":…,"saved":true,"reloaded":…}`. Validation matches create, including the `400` on an unknown body field; an absent skill is `404`, and a mutation racing set deletion is `404` without recreating the directory. A resource path that would cross an existing file or directory of the skill tree is refused before writing with `409` and an explanatory message (self-conflicting new paths are `400`), leaving the old files intact |
 | `DELETE /api/sets/<id>/skills/<name>` | remove the skill's directory; `200` with `{"skill":…,"saved":true,"deleted":true,"reloaded":…}`; an absent skill is `404`, and a mutation racing set deletion is `404` without recreating the directory. Deletion starts with a rename inside the root, so a skills directory that cannot be written answers `409` before any file is lost — on success the whole directory is gone. The `reloaded` flag and `reloadError` behave as on create |
-| `POST /api/sets/<id>/skills/approve` | approve the current manifest of a downstream skill: `{"server":"sk-a","skill":"shared"}`, or `{"all":true}` for everything currently changed; answers `{"approved":["sk-a/shared"]}`, empty when nothing needed it. The record is written with `approvedBy: "panel"` |
+| `POST /api/sets/<id>/skills/approve` | approve the current manifest of a downstream skill: `{"server":"sk-a","skill":"shared"}`, or `{"all":true}` for everything currently changed. The approval is recorded in `skills.lock.json` with `approvedBy: "panel"`, then a running set is reloaded synchronously and the response waits for its confirmation within the 10 s total budget (`approveReloadBudget` = the 3 s `reloadBudget` + 7 s, covering the whole wait including the set lock held by a concurrent start, stop or restart and the configuration writes; a cancelled wait does not start a new reload after returning; a reload that had already acquired the set lock and passed its context check may finish), while a stopped set has nothing to reload. Success answers `200` with `{"approved":["sk-a/shared"]}` (empty when `all` had nothing to approve) and omits `reloadError`; when the running set refused, failed or did not confirm the reload within the budget, the answer is still `200` with the recorded `approved` list and an additional scrubbed `reloadError` carrying the cause and a one-line hint that the approval is recorded and the set has to be reloaded (`…; одобрение записано в skills.lock.json; чтобы применить его, перезагрузите набор в панели или POST /api/sets/<id>/reload`; on budget expiry `применение перезагрузки не подтверждено: набор <id> не подтвердил перезагрузку за 10s (идёт параллельный запуск, остановка набора или запись конфигурации); …`). A single approve of an already approved skill is `409` `нечего одобрять: <server>/<skill> не менялся или неизвестен`; `{"all":true}` with nothing changed answers `200` with an empty `approved` and no reload |
 | `POST /api/sets/<id>/prompt` | one text for an agent out of three parts: `{"task":"…","intro":"…","servers":["…"]}` → `{"prompt":"…","notes":["…"]}`. `intro` and `servers` are optional, an empty `task` is `400`; tools come from the live catalog with their input schemas, a stopped set falls back to the `tools.lock.json` names (stale entries skipped) and says so in `notes` |
 | `POST /api/sets/<id>/keys` | issue a key; the response contains the only copy of the token. Earlier keys stay active, so issuing does not revoke the old one; the set serves up to 8 active keys, the ninth answers `409`. An optional `{"label":"hermes","profile":"reader"}` names and narrows the key to that profile of the set — an unknown name is `400` listing the profiles, a set without `profiles` is `400` with a hint to add the block. A running set gets the new key by reloading, not restarting; when the process did not apply it, the answer carries `reloadError` (and `restartError`, its older name) |
 | `GET /api/sets/<id>/keys` | `{"keys":[…]}` — `id`, `label`, `profile`, `createdAt`, `revokedAt` of every key, revoked ones included; never a token or a hash |
-| `DELETE /api/sets/<id>/keys/<keyID>` | revoke one key; the rest keep working. Revoking the last active key stops the set and the answer carries `stopped: true` and `activeKeys: 0` |
+| `DELETE /api/sets/<id>/keys/<keyID>` | revoke one key; the rest keep working. Revoking the last active key stops the set and the answer carries `stopped: true` and `activeKeys: 0`. When the registry rename succeeded but its directory fsync failed, the revocation still applies (key delivery to a running set or stopping the last-key set), the answer stays `200` with the usual fields (`ok`, `wasActive`, `stopped`, `activeKeys`, `key`, `set`) plus a scrubbed `durabilityError`, and a WARN is logged; a registry error before the commit fails the request and applies nothing |
 | `PATCH /api/sets/<id>/keys/<keyID>` | sign a key: `{"label":"hermes"}` (`{"note":…}` still accepted); the label becomes the client's label in the statistics, an empty string clears it; a running set takes the label by reloading, not restarting, and a reload the set did not accept carries `reloadError` (`restartError` is its older name) |
 | `GET /api/servers`, `POST /api/servers` | list and add downstream servers; the body takes `ServerEntry` fields; `set`/`sets` are `400` naming the flow: create or update the server, then `PUT /api/sets/<id>` with `{"servers":[…]}`; other unknown fields are still ignored. `env`, `headers` and `oauth.clientSecret` values in the answer are masked as `***` under the same rule as `/api/state`; on `PUT` the mask means keep the stored value and a masked key with no stored value is dropped; on `POST` the mask is dropped too, because a new server has no stored value to keep |
 | `PUT /api/servers/<name>` | update; `set`/`sets` are `400` for the same reason, other unknown fields are still ignored. Running sets reload instead of restarting, and the answer carries `reloaded` (set ids, repeated as `restarted` for one release) plus `reloadErrors` (id → cause) when a process did not apply it |
 | `DELETE /api/servers/<name>` | delete; running sets that use it are stopped, because the deleted server's session goes with it. Deleting the last server of a set leaves the set with an empty list — its key and port stay |
-| `POST /api/servers/<name>/probe` | `initialize` + `tools/list`, 60 s budget, error text in the body; the server is prepared as the set would (`env`/`header` references only, sandbox defaults, the set's OAuth token), so **Check** and the set agree |
-| `GET /api/calls?set=<id>&limit=<N>&before=<time>&before_seq=<n>&after=<time>&after_seq=<n>` | merged call tail of the running sets plus the on-disk history of the stopped ones; default 50, max 500; `before`/`after` are RFC3339 times bounding a row's `time` (strictly older / strictly newer, one at a time), and `before_seq`/`after_seq` break a tie between rows with that same time; a `*_seq` without its time, or without `set`, is `400`; for one running set it also carries `schema`; `unreachable` names sets whose history is unavailable, and `errors` carries `<set>: <reason>` for stopped sets' journal read failures (a running set's error text never leaves the panel) |
-| `GET /api/stats?set=<id\|all>&period=today\|7d\|30d\|archive&server=&tool=&client=&bucket=hour\|day\|month` | call history from disk: totals, series, per-tool, per-server and per-client breakdown, `bySet` for all sets; `unreachable` names sets without a history directory, `errors` lists history files that exist but could not be read or parsed (and directory stat failures), with partial data returned |
+| `POST /api/servers/<name>/probe` | `initialize` + `tools/list`, 60 s budget, error text in the body; `tools/list` follows `nextCursor` up to 20 pages; a `nextCursor` longer than 4096 bytes is refused at once without sending it (`tools/list: страница N: слишком длинный nextCursor (> 4096 байт) — каталог неполон`), a repeated cursor is echoed shortened to 64 runes plus `…`, and a repeated cursor or a longer catalog is an error (`ok: false`), never a truncated full list; the server is prepared as the set would (`env`/`header` references only, sandbox defaults, the set's OAuth token), so **Check** and the set agree |
+| `GET /api/calls?set=<id>&limit=<N>&before=<time>&before_seq=<n>&after=<time>&after_seq=<n>` | merged call tail of the running sets plus the on-disk history of the stopped ones; default 50, max 500; `before`/`after` are RFC3339 times bounding a row's `time` (strictly older / strictly newer, one at a time), and `before_seq`/`after_seq` break a tie between rows with that same time; a `*_seq` without its time, or without `set`, is `400`; for one running set it also carries `schema`; `unreachable` names sets whose history is unavailable, and `errors` carries `<set>: <reason>` for stopped sets' journal read failures (a running set's error text never leaves the panel). A stopped set with a partly readable journal still returns its readable rows and counters together with `unreachable` and `errors`; the panel shows the warning and `mcprig status` reports the error instead of zero tools |
+| `GET /api/stats?set=<id\|*>&period=today\|7d\|30d\|archive&server=&tool=&client=&bucket=hour\|day\|month` | call history from disk: totals, series, per-tool, per-server and per-client breakdown, `bySet` for all sets; `set=*`, `set=all` or an empty `set` sums all sets (always with `bySet`), a single set is `set=id:<id>` including a legacy set `all` via `set=id:all`, and a bare id other than `all`/`*` still selects that set for compatibility; `unreachable` names sets without a history directory, `errors` lists history files that exist but could not be read or parsed (and directory stat failures), with partial data returned |
 | `GET /api/env`, `PUT /api/env/<NAME>`, `DELETE /api/env/<NAME>` | variables: names, set flag and source only — never values; a write waits for the sets that use the variable to restart (up to 60 s, `restartTimeout`) and then answers, so `restarted` lists sets that really came back and a set that did not is named in `reloadErrors` (id → cause). Only validation is `400` (empty value, bad name, unknown store, OpenBao not configured); disk/OpenBao failures are `500` and logged. The write is persisted before it is applied: a failure before rename leaves the previous value in force and answers `500`; a write whose rename passed but directory fsync failed answers `500` with `partial: true` and `durabilityError`, keeps the new value live and restarts the sets; a delete that removed one store but not the other answers `500` with `partial: true`, `removed`, `source` and `error`. Error text in the answer has the data-directory prefix stripped and set secrets masked. A running set that would not start for want of a variable after the change is left untouched and named in `skipped` (`{set, reason, missing}`), still working on its previous environment; stopping the panel cancels the wait |
 | `POST /api/import` | import an `mcpServers` object; returns `added` and `skipped` |
 | `GET /api/export/registry`, `GET /api/export?set=<id>` | export the registry or one set; the export is literal by design — it is the operator's backup and must restore the registry as written, `env`, `headers` and `oauth.clientSecret` included |
-| `POST /api/browse` | open a live session to a server for tool inspection; a connect failure or a catalog-listing failure (`tools`, `resources`, `prompts`) answers `502`, while a list method the server does not implement counts as an empty catalog; when all 8 sessions are busy (none idle to evict) the ninth answers `409` and the new session is closed |
+| `POST /api/browse` | open a live session to a server for tool inspection; the `tools`, `resources` and `prompts` lists each follow `nextCursor` up to 20 pages; a `nextCursor` longer than 4096 bytes fails the listing at once without sending the cursor, a repeated cursor is echoed shortened to 64 runes plus `…`, and a repeated cursor or a longer list is a `502` listing failure, never a truncated catalog; a connect failure or a catalog-listing failure (`tools`, `resources`, `prompts`) answers `502`, while a list method the server does not implement counts as an empty catalog; when all 8 sessions are busy (none idle to evict) the ninth answers `409` and the new session is closed |
 | `GET /api/browse/<id>`, `DELETE /api/browse/<id>` | read or close that session |
-| `POST /api/browse/<id>/{tool,resource,prompt}` | call something in the browse session |
+| `POST /api/browse/<id>/{tool,resource,prompt}` | call something in the browse session. When the tool was not in the catalog read at open, `tools/list` is re-read once under the call limit; a re-read failure keeps the quarantine refusal (`карантин неизвестен — вызов отклонён`) and masks the server's secrets as `***` in the error, and a long or cycling cursor fails the same way as on open |
 
 A browse session obeys the server's `permissions` for tools the same way
 `invoke_command` does; resources and prompts are not covered yet. Resource and
@@ -666,7 +729,44 @@ the file itself and answers with `reload.status` next to `servers.json` —
 the generation growing on every attempt and the nonce repeating the one the
 panel put into `reload.request` before the signal, so a late answer to an
 earlier attempt is never taken for this one. The panel waits up to 3 s and
-returns that answer as it is. Applied without a restart are the set's servers
+returns that answer as it is; that `reloadBudget` starts at handler entry and
+covers the bounded registry snapshots of the set and its servers, the set-lock
+wait, config write and ack — a registry read that reaches the deadline ends the
+request with a bounded `500` without another registry lookup, and a stopped set
+writes its file from the snapshot servers. For response and log scrubbing on
+the error, durability, `reloadError`, `restartNeeded` and ack-timeout branches,
+panel reload paths never call `Secrets.Resolve`/OpenBao and never read a fresh
+`Store`: they use only the already obtained set/server snapshot and a
+cached/local inventory (active cache, `env.json`, process env). A successful or
+stopped reload and the pure deadline branches of the reload path (snapshot
+timeout, set-lock timeout, runtime reread timeout and ack timeout without
+diagnostic text) perform no secret resolution or OpenBao call, and the set-lock
+timeout stays bounded within `reloadBudget`. A successful restart still resolves
+`${VAR}` to start the process, and `PUT /api/env/<name>` and
+`DELETE /api/env/<name>` check variable source presence (including OpenBao,
+through the full `unresolvedEnvRefs`) before restarting, so a set with an
+OpenBao-only value restarts instead of being skipped as «нет переменной». When
+that cached inventory is incomplete for any referenced `${VAR}`, raw
+error/durability text is replaced by the controlled reason `детали ошибки скрыты:
+секреты набора недоступны без OpenBao` (never returned or logged raw). An ack
+timeout stays `200` with `reloaded:false` and `применение перезагрузки не
+подтверждено: …` (config already committed), and no network call runs under the
+per-set lock. The same rules hold for every reload path — `PUT /api/sets/<id>`,
+`PUT /api/servers/<name>`
+(reload and environment restart), `PUT /api/env/<name>` and `DELETE /api/env/<name>`
+(restart), skill approval and key issue/revoke through `reloadSetView`, and the
+key-revoke durability warning:
+error, durability, `reloadError`, `restartNeeded` and ack-timeout responses
+never call `Secrets.Resolve`/OpenBao or a fresh `Store.Server`, scrub only from
+the already obtained snapshot with cached/local inventory, and return the fixed
+hidden reason when that inventory is incomplete; successful and stopped-no-error
+reload paths resolve no secrets for scrubbing, while a successful restart
+resolves `${VAR}` for process start and env `PUT`/`DELETE` check source presence
+through the full `unresolvedEnvRefs` (including OpenBao) as above. Reload
+error/durability logs for both
+stopped and running sets are never raw — complete inventory logs scrubbed text
+(`ScrubSecrets`, the host data-dir path stays for debugging) and incomplete
+inventory logs the hidden reason, while responses strip the path. Applied without a restart are the set's servers
 and their fields: an added server connects on its first call, a removed one has
 its session closed, unchanged servers keep their sessions, changed `command`,
 `cwd`, `url`, `env` and `sandbox` recreate that server alone, while
@@ -689,10 +789,12 @@ them restarts the sets using that server, and the answer lists them in
 
 A broken config is not applied: the process
 stays on the previous one, and the cause arrives in `error` and in
-`reload.status`. A timeout's `error` keeps the cause: if `reload.status` could
-not be read or parsed the answer says so and the panel logs it; an answer
-without the expected nonce that carries an error has that error appended as
-`ответ без метки: …`. On the process side an unreadable `reload.request` or a
+`reload.status`. An unconfirmed acknowledgement keeps the cause in `error` and starts it with
+`применение перезагрузки не подтверждено: …`: if `reload.status` could not be
+read or parsed the answer says so and the panel logs it; an answer without the
+expected nonce that carries an error has that error appended as `ответ без
+метки: …`. Errors before the signal after `servers.json` committed are
+committed outcomes (`reloaded:false`, `restartNeeded:["process"]`), not `500`. On the process side an unreadable `reload.request` or a
 failed `reload.status` write is logged and appended to the answer's `error`,
 so it is not mistaken for a timeout.
 
@@ -825,6 +927,9 @@ their month file, and a day's raw segments are removed once the day is older tha
 eight-day window stay. A day whose raw journal cannot be read or whose day file
 cannot be written keeps its raw segments (retention does not remove them), and
 the rotation error is logged and returned instead of silently dropping data.
+An existing day file is validated before its raw segments count as folded: a
+corrupt or foreign-day file is rebuilt from the raw journal with a warning, and
+if the rebuild fails the raw segments are kept and the error returned.
 The `7d` period reads today plus the six days before it. Writing never blocks a
 tool call: the line goes to a bounded channel served by one goroutine, and a
 full channel drops the line; the day's size budget drops lines too. Both are
@@ -842,25 +947,26 @@ period=archive  older than 30 days     from month files, approximate=true
 
 `bucket=hour|day|month` picks the series step (default follows the period): today
 and 7d answer hourly (or daily with `bucket=day`), 30d answers daily, archive
-monthly. An unknown `bucket` is `400`. `server`, `tool` and `client` filter every part of the answer. `set=all`
-(or no `set`) sums all sets. Parsed history files are cached: a file is re-read
+monthly. An unknown `bucket` is `400`. `server`, `tool` and `client` filter every part of the answer. `set=*`, `set=all` or no `set` sums all sets; a single set is `set=id:<id>`
+(including `set=id:all` for a legacy set with id `all`); a bare id other than
+`all` or `*` is still accepted for compatibility. Parsed history files are cached: a file is re-read
 only when its `mtime` or size changes, so a repeated query for the same period
 touches no disk; the cache is capped at 64 MiB by file size. The stopped-set
 call tail streams raw segments newest to oldest with a bounded heap for its
 `limit` instead of loading the whole window into memory. The answer is `period`, `from`, `to`, `approximate`,
 `totals` and `series` (`{t, calls, failures, p50ms, p95ms}`), plus `tools`,
-`servers` and `clients` breakdowns of the same shape. `set=all` (or no `set`) adds `bySet`:
+`servers` and `clients` breakdowns of the same shape. `set=*`, `set=all` or an empty `set` adds `bySet`:
 `{set, calls, failures, totalMs}` per set with calls in the period, which the
 set table shows without opening one; a set with no calls in the period is left
 out rather than reported as zero. A single `set` answer has no `bySet`. The set
 filter of the **Statistics** tab follows the rail until chosen explicitly: an
 open statistics view shows the selected set and switching the set switches it
-too, while a manual choice (including `s-set=all`) stays fixed in the URL across
+too, while a manual choice (including `s-set=all` for all sets and `s-set=id:all` for a legacy set with id `all`; the facet cache key uses the canonical API selector, so the aggregate and `id:all` do not collide) stays fixed in the URL across
 reloads and rail switches; clicking the selected rail set returns the filter to
 it. An answer also carries `errors` when a
 history file exists but cannot be read or parsed (or a stats directory cannot be
 stat-ed): the reasons are listed per set and file and the readable data is still
-returned, so a broken journal is not shown as zero calls. A set whose stats
+returned, so a broken journal is not shown as zero calls. A corrupt day file with raw segments on disk is read from raw with an explicit warning (30d and archive); archive also reads raw days old enough to be archived that have neither a month nor a usable day file, each day once with month over day over raw precedence. A set whose stats
 directory is missing is listed in `unreachable` by id, with an empty answer
 otherwise; an unknown set id is `404`.
 
@@ -888,7 +994,8 @@ to the panel's stdout (`набор <id>: запущен|остановлен`, `
 <name> unhealthy`), which systemd collects. An unhealthy transition is logged
 only when the state changes, not on every health poll. The same poll runs in the
 background every 30 s for every running set, so lines appear even with no panel
-open.
+open. The same 30 s tick sweeps browse sessions idle past their 15-minute TTL,
+closing them instead of waiting for the next browse open.
 
 ## Access
 
@@ -922,11 +1029,19 @@ password is checked (larger bodies answer `413`), its read deadline is 5 s, and
 a malformed, empty or multipart login counts as a failed attempt toward the
 limit (`429` with `Retry-After` once blocked); multipart is rejected as an empty
 login without writing temporary files. An unauthenticated `GET /` redirects to
-`/login`; API calls get
+`/login`, keeping a non-root local path in `?next=`; `/ui` and `/ui/` still go
+to `/login`. API calls get
 `401 {"error":"нужна авторизация","login":true}`.
 
-The `/login` page is server-rendered HTML with no JavaScript under the same
-CSP. It follows `prefers-color-scheme` for its dark or light palette unless
+The `/login` page is server-rendered HTML whose CSP allows one static script by
+its sha256 hash; the script copies the browser's `#fragment` into the hidden
+`next` field before submit, so a deep link survives password login. `next` from
+the form field or query is accepted only as a local absolute path (no scheme,
+host, protocol-relative `//`, backslash or control characters; query and
+fragment allowed) and anything else becomes `/`. A successful form post
+redirects with `303` to that validated `next`, and an authenticated `GET /login`
+redirects to it too. The page follows `prefers-color-scheme` for its dark or
+light palette unless
 `?theme=dark|light` forces one, sets `<html lang>` from `?lang=en|ru` or
 `Accept-Language` (`q` values count, Russian wins a tie), and has `EN`/`RU` and
 theme links that preserve the other query parameters plus hidden `lang` and
@@ -939,6 +1054,15 @@ keep the JSON errors and the same statuses. When password login is off (proxy
 only or `MCPRIG_AUTH=off`), `GET /login` still answers `404`, but renders a
 localized explanation page saying password sign-in is disabled and access is
 checked via the proxy secret, instead of a bare Not Found.
+
+`POST /api/logout` is POST-only (`GET` answers `405` with `Allow: POST`), clears
+the session and expires the cookie, and carries the usual write `Origin` check
+for a cookie-authenticated request. The top bar shows **Logout** only when
+`/api/state` `authMode` is `password` or `proxy+password` (the combined mode is
+listed as `both` in the table of modes; `authMode` names it `proxy+password`).
+After Logout the panel clears its DOM, state, issued-key display and sensitive
+export data before replacing the history entry (`location.replace('/login')`),
+so Back never shows cached panel data; expired sessions run the same cleanup.
 
 In the browser an expired session is its own screen, not an error line: a `401`
 from `get()`/`send()` or a response carrying `{"login":true}` stops the state

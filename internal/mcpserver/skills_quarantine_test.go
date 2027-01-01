@@ -41,7 +41,7 @@ func skillManifest(name, desc string) downstream.SkillManifest {
 }
 
 func skillVerdictFor(m *Manager, server string, man downstream.SkillManifest) skillVerdict {
-	return m.skillQuarantine(server, []downstream.SkillManifest{man})[toollock.Key(server, man.Frontmatter.Name())]
+	return m.skillQuarantine(context.Background(), server, []downstream.SkillManifest{man})[toollock.Key(server, man.Frontmatter.Name())]
 }
 
 func skillsEntry(t *testing.T, m *Manager, server, name string) toollock.Entry {
@@ -89,12 +89,17 @@ func TestSkillsQuarantineChangedManifestRefused(t *testing.T) {
 				t.Fatal("изменившийся скилл одобрен")
 			}
 			for _, want := range []string{
-				"🚫 Скилл изменился: srv/alpha",
-				"mcprig approve --skill --set main srv/alpha",
+				"🚫 Скилл изменился и заблокирован карантином: srv/alpha",
+				"одобрен ",
+				"сейчас ",
+				"Требуется одобрение оператором",
 			} {
 				if !strings.Contains(v.reason, want) {
 					t.Fatalf("в отказе нет %q: %s", want, v.reason)
 				}
+			}
+			if strings.Contains(v.reason, "mcprig approve") {
+				t.Fatalf("в отказе осталась команда mcprig approve: %s", v.reason)
 			}
 			entry := skillsEntry(t, m, "srv", "alpha")
 			if entry.Hash != toollock.SkillHash(lockSkill(first)) {

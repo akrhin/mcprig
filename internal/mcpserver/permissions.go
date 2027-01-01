@@ -70,7 +70,7 @@ func (m *Manager) gate(ctx context.Context, serverName, command string, perms *c
 func (m *Manager) gatePath(ctx context.Context, e *entry, rest, command string, perms *config.Permissions) (string, bool) {
 	cfg := m.config()
 	full := e.server().Name + "/" + rest
-	if message, denied := config.DenyReasonFor(cfg.Permissions, perms, e.server().Name, rest+"/"+command, full, command); denied {
+	if message, denied := config.DenyReasonFor(cfg.Permissions, perms, rest+"/"+command, full, command); denied {
 		return message, true
 	}
 	name, profile := callerProfile(ctx, cfg)
@@ -117,7 +117,7 @@ func (m *Manager) catalogPermissionsPath(cmds []commandInfo) []commandInfo {
 	for _, cmd := range cmds {
 		root, rest, isPath := m.pathRoot(cmd.Server)
 		if isPath {
-			if _, denied := config.DenyReasonFor(global, permsOf(root), root, rest+"/"+cmd.Name, cmd.Server, cmd.Name); denied {
+			if _, denied := config.DenyReasonFor(global, permsOf(root), rest+"/"+cmd.Name, cmd.Server, cmd.Name); denied {
 				continue
 			}
 			out = append(out, cmd)

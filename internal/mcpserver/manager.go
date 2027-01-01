@@ -92,6 +92,15 @@ type Manager struct {
 	// search.go owns it. Без неё мёртвый эндпоинт стоит 8–16 с на каждый поиск.
 	rerankMu   sync.Mutex
 	rerankGate retryGate
+	// searchCat — сырой каталог серверов между поисками: выгруженный по
+	// простою сервер отвечает из снимка без диала, а права и профиль
+	// применяются поверх снимка на каждый запрос (search_corpus_cache.go).
+	searchCatMu sync.Mutex
+	searchCat   map[string]searchCatEntry
+	// searchCorpus — последний корпус BM25 под отпечаток очищенного каталога;
+	// один слот под замком, читатели держат указатель без замка.
+	searchCorpusMu sync.Mutex
+	searchCorpus   searchCorpusEntry
 
 	// LockPath names the set's approved-descriptor record. Empty disables the
 	// quarantine: a manager without a data dir has nowhere to keep approvals.
@@ -231,8 +240,9 @@ func New(cfg *config.Config, version string, conn *downstream.Connector) *Manage
 	if conn.OnToolsChanged == nil {
 		conn.OnToolsChanged = func(srv *config.Server) {
 			if e := m.find(srv.Name); e != nil {
-				m.storeTools(e, nil)
+				_ = m.storeTools(context.Background(), e, nil)
 			}
+			m.invalidateSearchCatalog(srv.Name)
 		}
 	}
 	// На старте ничего не греется: сервер поднимается на первом вызове, а
@@ -651,85 +661,92 @@ func (m *Manager) Server() *mcp.Server {
 		Name:        "list_servers",
 		Title:       "List servers",
 		Annotations: toolAnnotations("List servers", true),
-		Description: "List MCP servers with health and metadata.\n" +
-			"Scope: filter matches name, description or tags case-insensitively before probes (cannot combine with server); server expands a set or <set>/<server> path; depth counts below server, and without server depth 2 adds direct children of top-level sets.\n" +
-			"Behavior: probe=true dials/initializes enabled servers (slow, may start them, max 8 concurrent), caching health 15s; failures healthy:false with scrubbed error, unloaded state:unloaded/unknown:true, skipped/canceled probes unknown:true; probe=false skips dials (config errors still healthy:false) and reports unknown:true.\n" +
-			"Returns: version and servers[] rows (type, enabled, health, tags, approval, kind/chain, parent/depth); nested failures in _meta.chainError.\n" +
-			"Errors: bad input isError=true; no maxBytes cap. Use list_commands, list_resources, list_prompts or search_tools instead.",
+		Description: "Read-only server inventory: names, tags, health, version, children. Use to discover servers; NOT for tools (list_commands), task search (search_tools), calls (invoke_command/invoke_many).\n" +
+			"Inputs: filter (case-insensitive on name/description/tags before probes; not with server); server (set name or <set>/<server>); depth 1..2 (default 1; without server depth 2 adds direct children of top-level sets); probe (default true, with or without server): true only initializes enabled servers and reads tools/list (never tools/call; changes no data, may start unloaded processes; 8 concurrent, 15s cache); false skips dials.\n" +
+			"Health: ConfigError => healthy:false, state:error, error (beats disabled/probe:false); valid disabled => healthy:true, state:ready (never probed); enabled probe=false => healthy:null, unknown:true, state:unknown; enabled probe=true idle-unloaded => healthy:null, unknown:true, state:unloaded; success => healthy:true, state:ready; failure => healthy:false, state:error, error; skipped/cancelled => healthy:null, unknown:true, state:unknown. state: ready|error|unknown|unloaded; healthy always a key, null iff unknown:true; unknown/unloaded rows carry no error key. url masks userinfo password (<4 chars: whole URL) and ?token=; strings scrubbed with set secrets.\n" +
+			"last_error/last_error_at: last recorded call/init/probe error (RFC3339 UTC, one line <=500 runes, scrubbed at write/read); per ADR 0017 stay after later successes or unload (state:unloaded, healthy:null) - not proof of current failure, judge state/healthy; error is only current probe error. Nested: _meta.chainError (raw only); included children in a set row's chain (kind:\"set\").\n" +
+			"Returns: version, top-level approval_mode (if lock record exists; rows none), servers[] rows: name, description (always; hint or empty), type, enabled, healthy, unknown?, state, error?, tags?, isolation?, url?, command? (first word), tools (always, 0 if cache empty), visible?, hint?, kind?, chain?, parent?, depth?, last_error?, last_error_at?.\n" +
+			"Raw MCP: JSON object in content[0].text, no structuredContent; _meta only on result._meta. Code Mode (execute, tools.mcprig.list_servers): r = parsed object (no _meta). Errors: isError:true plain text, in execute thrown as JS Error e.message = text. No maxBytes.",
 		InputSchema: objectSchema(map[string]any{
-			"filter": map[string]any{"type": "string", "description": "Optional: case-insensitive substring match on name, description or tags; applied before any probe, mutually exclusive with server"},
-			"server": map[string]any{"type": "string", "description": "Optional: nested set name or path <set>/<server> to expand into child rows; cannot be combined with filter"},
-			"probe":  map[string]any{"type": "boolean", "description": "Optional: dial and initialize enabled servers to check health (default true); false skips dialing and reports unknown:true; applies with or without server"},
-			"depth":  map[string]any{"type": "integer", "description": "Optional: nested levels to expand (1..2, default 1); with server counts below that address, without server depth 2 adds direct children of top-level sets"},
+			"filter": map[string]any{"type": "string", "description": "Optional: case-insensitive substring on name/description/tags before probes; not with server"},
+			"server": map[string]any{"type": "string", "description": "Optional: set name or <set>/<server> path to expand; not with filter"},
+			"probe":  map[string]any{"type": "boolean", "description": "Optional: default true; with or without server: true initializes enabled servers for health (no tools/call), false skips dials"},
+			"depth":  map[string]any{"type": "integer", "description": "Optional: 1..2 (default 1); without server depth 2 adds direct children of top-level sets"},
 		}),
 	}, m.recordMeta("list_servers", m.listServers))
 	s.AddTool(&mcp.Tool{
 		Name:        "list_commands",
 		Title:       "List commands",
 		Annotations: toolAnnotations("List commands", true),
-		Description: "Read-only commands for server or servers (exactly one; both/neither isError=true).\n" +
-			"Behavior: name or <set>/<server>; prefix filters names case-insensitively (not paths); depth 2 inlines child catalogs; top-level set depth<2 adds _meta.chain (children), child errors _meta.chainError; refresh clears cache at most once/5s/caller+server (_meta.refreshDeferred if held); policy/profile hide; changed:true is approval drift.\n" +
-			"Returns (detail=full default): server -> [{server, name, command, description, changed}]; servers -> map by server, failed {\"error\":\"...\"}; names/signatures are string arrays; unknown server, invalid args, all-failed isError=true.\n" +
-			"maxBytes 0/absent = no cap (max 1048576); structural cut (<= 8 MiB, marker fits) stays valid JSON, else raw; marker: file path or /tool-out URL.\n" +
-			"Use describe_commands for schemas, search_tools by task, invoke_command to run.",
-		InputSchema: withAnyOf(objectSchema(map[string]any{
-			"server": map[string]any{"type": "string", "description": "Server name or nested path <set>/<server>; returns an array of commands. Pass either server or servers; unknown servers error"},
+		Description: "Read-only command catalog of one server or several (exactly one of server/servers; both/neither => isError:true plain text). Use when server known; NOT: search_tools (task), describe_commands (schemas), invoke_command/invoke_many (run).\n" +
+			"Inputs: server (name or <set>/<server>; bare array) or servers[] (map by server; failed server: error object; all failed: isError:true); prefix filters names case-insensitively (not paths); depth 1..2 (2 inlines nested children; top-level set as server at depth<2 adds _meta.chain {servers, address} unless servers/depth>=2/chain error; child errors in _meta.chainError); refresh clears cache <=1/5s per caller+server (held back: _meta.refreshDeferred); policy/profile hide commands.\n" +
+			"detail: names -> string array (lightest for big servers); brief -> objects {server, name, command, description, annotations} with description = first line trimmed to <=80 runes at a word boundary when possible, no ellipsis; signatures -> strings name(requiredParams) with required parameter names only (optional omitted; full args via describe_commands command_names); full -> objects with description, annotations, inputSchema. Omitted/default = compact objects {server, name, command, description, annotations} without inputSchema; explicit detail:\"full\" adds inputSchema unless MCPRIG_LIST_DETAIL_MAX lowers it. Nested paths never carry schemas or changed. namesOnly is deprecated (explicit detail wins).\n" +
+			"changed:true (marked local entries only): raw descriptor differs from tools.lock.json approved hash (unreadable lock marks all) => invoke blocked by quarantine until an operator approves. annotations is always a key (scrubbed object or null, not a safety guarantee).\n" +
+			"Raw MCP: JSON in content[0].text, no structuredContent; _meta only on result._meta. Code Mode (execute, tools.mcprig.list_commands): r = parsed value (bare array for server, map for servers, string array for names; no _meta).\n" +
+			"maxBytes: 0/absent = no cap (max 1048576); text cut is not valid JSON (cut marker with kept/full sizes + spill path or /tool-out URL); in execute r becomes a string. Errors: unknown server/invalid args/all-failed isError:true plain text, in execute thrown as JS Error e.message = text.",
+		InputSchema: objectSchema(map[string]any{
+			"server": map[string]any{"type": "string", "description": "Server name or <set>/<server>; pass one of server or servers; bare array"},
 			"servers": map[string]any{
 				"type":        "array",
-				"items":       map[string]any{"type": "string", "description": "Server name or nested path <set>/<server>"},
-				"description": "Server names or nested paths <set>/<server>; returns an object keyed by server name. Pass either server or servers",
+				"items":       map[string]any{"type": "string", "description": "Server name or <set>/<server>"},
+				"description": "Server names or <set>/<server>; map keyed by server; pass one of server or servers",
 			},
 			"prefix": map[string]any{
 				"type":        "string",
-				"description": "Optional: case-insensitive prefix filter on command names (not server paths), applied per addressed catalog",
+				"description": "Optional: case-insensitive prefix on command names (not paths)",
 			},
 			"namesOnly": map[string]any{
 				"type":        "boolean",
-				"description": "Deprecated: use detail: \"names\"; ignored when detail is set. Returns a string array for server or an object keyed by name for servers",
+				"description": "Deprecated alias for detail:\"names\"; explicit detail wins",
 			},
 			"detail": map[string]any{
-				"type": "string",
-				"enum": []string{"names", "brief", "signatures", "full"},
-				"description": "Optional: names returns command names; brief adds up to 80 characters of description; " +
-					"signatures returns name(requiredParams) strings; full (default) returns entries",
+				"type":        "string",
+				"enum":        []string{"names", "brief", "signatures", "full"},
+				"description": "names -> string array (lightest for big servers); brief -> objects {server, name, command, description, annotations} with description = first line trimmed to <=80 runes at a word boundary when possible, no ellipsis; signatures -> strings name(requiredParams) with required parameter names only (optional omitted; full args via describe_commands command_names); full -> objects with description, annotations, inputSchema. Omitted/default = compact objects {server, name, command, description, annotations} without inputSchema; explicit detail:\"full\" adds inputSchema unless MCPRIG_LIST_DETAIL_MAX lowers it. Nested paths never carry schemas or changed. namesOnly is deprecated (explicit detail wins).",
 			},
 			"refresh": map[string]any{
 				"type":        "boolean",
-				"description": "Optional: drop cached catalogs and re-read tools/list from every addressed server; at most once per 5s per caller+server, held-back refreshes set _meta.refreshDeferred",
+				"description": "Optional: re-read tools/list; at most once per 5s per caller+server (held back: _meta.refreshDeferred)",
 			},
 			"maxBytes": map[string]any{
 				"type":        "integer",
-				"description": "Optional: byte cap on the answer (max 1048576); 0 or absent means no cap. A cut answer names a file path (or /tool-out URL over HTTP) with the full answer",
+				"description": "Optional: byte cap (max 1048576); 0/absent = no cap; cut names spill path or /tool-out URL",
 			},
 			"depth": map[string]any{
 				"type":        "integer",
-				"description": "Optional: 1..2, default 1; 2 appends a nested set's children's catalogs inline",
+				"description": "Optional: 1..2 (default 1); 2 inlines nested child catalogs",
 			},
-		}), "server", "servers"),
+		}),
 	}, m.recordMeta("list_commands", m.listCommands))
 	s.AddTool(&mcp.Tool{
 		Name:        "search_tools",
 		Title:       "Search tools",
 		Annotations: toolAnnotations("Search tools", true),
-		Description: "Read-only task search in enabled servers/nested sets (names, descriptions, tags, aliases).\n" +
-			"Scope: optional server name or <set>/<server> subtree; omitting searches all enabled.\n" +
-			"Behavior: query text, server/limit and hit/rerank/dense state log to stats (never parameters); dense/rerank runs before limit; output never truncated; empty/>4096 query, limit errors, unknown server and throttle refusals are isError=true.\n" +
-			"Returns {results:[{server, command_name, score, score_kind?, score_raw?, description?, call}], rerank, rerank_error?, rerank_ms?, dense, dense_error?, no_match?, unavailable?}; call is template {server, command_name, parameters} with <placeholder> (not schema); no_match:true when empty; unavailable lists failed servers.\n" +
-			"Use list_commands if server known, describe_commands for schemas, invoke_command/invoke_many to run, list_resources/list_prompts otherwise.",
+		Description: "Read-only task search across enabled servers/nested sets (names, descriptions, tags, aliases). Use when task known but not server/command; NOT: list_commands (known server), describe_commands (schemas), invoke_command/invoke_many, list_resources/list_prompts.\n" +
+			"Inputs: query (task words; trimmed, 1..4096 bytes); server (optional name or <set>/<server> subtree; omitted = all enabled; unknown/disabled errors); limit (default 5; 0/omitted = default; 1..25); read_only:true keeps only tools whose upstream explicitly advertises readOnlyHint=true (missing/false excluded, default-deny), filtered before the top-30 slice and rerank; nested annotations travel too.\n" +
+			"Matching: English keywords work best. A fixed RU word-form table (intent concepts: symbol/definition/callers/references/unused) adds a 0.4 weighted synonym pass; not a universal translator - words outside the table do not translate: add English keywords or server:. EN queries unchanged. Safe-intent queries (dry run, dry-run, without affecting/changing/modifying, read only, safe, simulate, sandbox) rank destructiveHint=true last; never truncated (maxBytes not accepted).\n" +
+			"Cache/budget: per-server raw catalog cached 15 min, survives idle unload without dialing; resets on tools/list_changed, refresh:true on list_commands (any address) or non-nested describe_commands, or set reload; read_only/changed reflect it. Cold collection budget 4s: missed servers in pending_servers (sorted; narrowed path may appear with its set prefix); index_complete exactly false when incomplete (key absent when complete): repeat or narrow server:. Explicit server errors (including server's own requestTimeout <4s with context deadline exceeded) go to unavailable, never pending_servers. Failed catalog warm-up opens dense pause; dense/rerank time out at 4s inside the 10s budget; query embedding timeout => dense:unavailable + dense_error, BM25 fallback, no pause; rerank timeout => rerank:unavailable + rerank_error, no retry, no pause (next search calls the model again); a real rerank failure (network error, non-200, unreadable JSON) opens rerank pause (30s doubling to 5m); 429/5xx repeated once.\n" +
+			"Returns (raw MCP): JSON object in content[0].text {results:[{server, command_name, score, score_kind, score_raw?, description?, readOnlyHint, destructiveHint, call, changed?}], rerank, rerank_error?, rerank_ms?, dense, dense_error?, no_match?, hint?, unavailable?, index_complete?, pending_servers?}; no structuredContent. Code Mode (execute, tools.mcprig.search_tools): r = parsed bare object (no _meta). call is template {server, command_name, parameters} with <placeholder>.\n" +
+			"Flags/scores: readOnlyHint/destructiveHint are unverifiable upstream hints (null = no annotations; annotations without readOnlyHint => false; missing destructiveHint stays null); verify via describe_commands. changed:true on local results = drift vs tools.lock.json (a healthy lock leaves nested hits unmarked; an unreadable/unparsable lock marks every final hit, nested included) - do not call until an operator approves. no_match:true = empty + hint (English keywords or server:; read_only gets own hint). score_kind=\"bm25\" => score == score_raw (BM25F; RU synonym hits: both = rounded BM25F + 0.4 weighted synonym contribution); score_kind=\"rrf\" => score = RRF (~0.016-0.033, do not filter score>1), score_raw = first track's BM25 or cosine; rerank reorders only. rerank: off|applied|skipped|unavailable; dense: off|applied|warming|skipped|unavailable (skipped = configured, no candidates).\n" +
+			"Errors: empty/>4096 query, bad limit, unknown server, rate limits => isError:true plain text, in execute thrown as JS Error e.message = text.",
 		InputSchema: objectSchema(map[string]any{
 			"query": map[string]any{
 				"type":        "string",
-				"description": `Task in words (trimmed, 1..4096 bytes): "find a symbol in code", "search the local indexes", "deploy a docker project"`,
+				"description": "Task in words (trimmed, 1..4096 bytes); English keywords work best",
 			},
 			"server": map[string]any{
 				"type":        "string",
-				"description": "Optional: restrict search to this server or nested <set>/<server> subtree; omitting searches all enabled servers; unknown or disabled server errors",
+				"description": "Optional: server name or <set>/<server> subtree; omitted = all enabled",
 			},
 			"limit": map[string]any{
 				"type":        "integer",
 				"minimum":     0,
 				"maximum":     searchMaxHits,
-				"description": "Optional: how many results to return after any rerank/dense merge (default 5; 0 or omitted = default; 1..25, larger or negative is an error)",
+				"description": "Optional: results after rerank (default 5; 0/omitted = default; 1..25)",
+			},
+			"read_only": map[string]any{
+				"type":        "boolean",
+				"description": "Optional: only tools whose upstream explicitly advertises readOnlyHint=true (default-deny)",
 			},
 		}, "query"),
 	}, m.recordMeta("search_tools", m.searchTools))
@@ -737,25 +754,25 @@ func (m *Manager) Server() *mcp.Server {
 		Name:        "describe_commands",
 		Title:       "Describe commands",
 		Annotations: toolAnnotations("Describe commands", true),
-		Description: "Get full definitions for named commands, or a cheap overview without command_names.\n" +
-			"Scope: server required (name or <set>/<server>); named commands[] gives {name, description, inputSchema, outputSchema, annotations}; missing[] lists unknown/policy-denied names without failing the rest.\n" +
-			"Without names returns {server, commands:[up to 50], note}; refresh clears cache at most once per 5s per caller+server (_meta.refreshDeferred when held); policy/profile filter commands; read-only.\n" +
-			"Errors: unknown server, invalid args or unreachable catalog -> isError=true with Error: text; maxBytes 0/absent = no cap (max 1048576); structural cut (<= 8 MiB, marker fits) stays valid JSON, else raw; marker names file/URL.\n" +
-			"Use list_commands for names, search_tools by task, invoke_command to execute.",
+		Description: "Read-only full definitions (inputSchema/outputSchema/annotations) for named commands, or a cheap preview without command_names. Use right before invoke_command; NOT: search_tools (task), list_commands detail:\"names\"; without command_names previews <=50 commands without schemas.\n" +
+			"Inputs: server (required; name or <set>/<server>; unknown errors; extra top-level keys rejected); command_names (optional; duplicates/empty kept; unknown or policy/profile-hidden names in missing[], do not call blindly; nested path missing also lists inner names it could not describe); refresh (cache clear <=1/5s per caller+server, held back: _meta.refreshDeferred; nested path refresh is forwarded to the inner set and refreshes its own catalog; the outer search_tools cache is not reset); maxBytes (0/absent = no cap, max 1048576; text cut not valid JSON).\n" +
+			"With command_names: raw JSON {commands:[{name, description, inputSchema, outputSchema?, annotations?, changed?}], missing:[...]} in content[0].text (no structuredContent); visible tool without schema has inputSchema omitted; all missing => commands:[], missing:[...]. Local entries carry changed:true when raw descriptor differs from tools.lock.json (unreadable lock marks all) - invoke blocked by quarantine until an operator approves; nested paths never set changed; schemas/annotations scrubbed.\n" +
+			"Without command_names: raw JSON {server, commands:[up to 50], note} with compact entries {server, name, command, description, changed?, annotations}, no schemas; policy/profile filter commands.\n" +
+			"Code Mode (execute, tools.mcprig.describe_commands): r = parsed {commands, missing} (or {server, commands, note}); schemas at r.commands[i].inputSchema; no _meta (chain, chainError, refreshDeferred on raw result._meta only); text cut turns r into a cut-marker string. Errors: unknown server, invalid args, unreachable catalog => isError:true plain text, in execute thrown as JS Error e.message = text.",
 		InputSchema: objectSchema(map[string]any{
-			"server": map[string]any{"type": "string", "description": "Required: server name or nested path <set>/<server>; unknown servers error"},
+			"server": map[string]any{"type": "string", "description": "Required: server name or <set>/<server>"},
 			"command_names": map[string]any{
 				"type":        "array",
-				"items":       map[string]any{"type": "string", "description": "Command name to describe"},
-				"description": "Optional: names to describe; omitted returns up to the first 50 commands with a note; unknown or policy-denied names go to missing[]",
+				"items":       map[string]any{"type": "string", "description": "Command name"},
+				"description": "Optional: names to describe; omitted returns up to 50 commands without schemas; unknown/hidden in missing[]",
 			},
 			"refresh": map[string]any{
 				"type":        "boolean",
-				"description": "Optional: drop cached catalogs and re-read tools/list from the addressed server; at most once per 5s per caller+server, held-back refreshes set _meta.refreshDeferred",
+				"description": "Optional: re-read tools/list; at most once per 5s per caller+server (held back: _meta.refreshDeferred)",
 			},
 			"maxBytes": map[string]any{
 				"type":        "integer",
-				"description": "Optional: byte cap on the answer (max 1048576); 0 or absent means no cap. A cut answer names a file path (or /tool-out URL over HTTP) with the full answer",
+				"description": "Optional: byte cap (max 1048576); 0/absent = no cap; cut names spill path or /tool-out URL",
 			},
 		}, "server"),
 	}, m.recordMeta("describe_commands", m.describeCommands))
@@ -763,64 +780,84 @@ func (m *Manager) Server() *mcp.Server {
 		Name:        "invoke_command",
 		Title:       "Invoke command",
 		Annotations: toolAnnotations("Invoke command", false),
-		Description: "Execute one downstream MCP tool; it may mutate or destroy state, not idempotent.\n" +
-			"Inputs: server (name or <set>/<server>), command_name (alias command; one required, both only if equal), parameters object; extra top-level keys fail before execution; missing required args preflight only from a cached schema's plain top-level required list, else downstream decides.\n" +
-			"Auto-connects/discovers; policy/profile/rate limits/slots/quarantine/closed server return isError=true before downstream; retry only if never sent; credentials in mcprig config.\n" +
-			"Returns downstream content[] blocks, optional structuredContent, its isError, and _meta.timeoutMs only when a limit applies; maxBytes defaults 32768 (max 1048576), cuts name file path or /tool-out URL.\n" +
-			"Use search_tools/list_commands to find, describe_commands for schemas, invoke_many for batches, read_resource/get_prompt otherwise.",
-		InputSchema: withAnyOf(objectSchema(map[string]any{
-			"server":       map[string]any{"type": "string", "description": "Server name, or a nested path <set>/<server>; required, and unknown servers are an error"},
-			"command_name": map[string]any{"type": "string", "description": "Command name to execute (as returned by list_commands); at least one of command_name or command required, equal values allowed together"},
-			"command":      map[string]any{"type": "string", "description": "Alias for command_name; list_commands returns the name in the command field; equal to command_name allowed together, differing values error"},
+		Description: "Execute one downstream MCP tool (may mutate/destroy, not idempotent). Wrapper is destructive/non-read-only (generic); check target readOnlyHint/destructiveHint via describe_commands. One call; NOT: batches (invoke_many, 2-8 calls, never unwraps FastMCP) or schemas (describe_commands).\n" +
+			"Inputs: server (<set>/<server> allowed, required, <=256B); command_name (alias command; one required, both only if equal; <=512B); parameters (plain JSON object, NOT JSON string on raw MCP; absent/null/\"\"={}); maxBytes (default 32768, max 1048576, 0=default); timeoutMs (1000..600000, 0/absent=set requestTimeout); envelope (bool). Extra top-level keys rejected pre-call by strictArgs (args belong in parameters).\n" +
+			"Preflight (also nested LockPath and invoke_many elements; may dial for uncached/quarantined descriptor) checks required + simple top-level types from cached plain schema: null = absent unless allowed (nullable:true, type:null/array, nullable anyOf/oneOf, JSON null in enum or const:null; string \"null\" not); property-level anyOf/oneOf/allOf/enum/const/$ref skip type check; top-level anyOf/oneOf/allOf hides top-level required and skips unknown-key and typo checks (including additionalProperties:false), while declared top-level properties still get the simple type check. Unknown keys get a separate line with additionalProperties verdict: false rejects locally (unknown-only: unknown params (schema forbids additionalProperties)); true/absent forwards; open schema single case/_/- typo refused with hint (two normalizing alike: no refusal); patternProperties-declared keys accepted and kept in retry hint; <name> placeholders.\n" +
+			"timeoutMs covers preparation (resolveServer/catalog/descriptor) + slot + tools/call; expiry before tools/call sends nothing; local refusals go to stats/raw, client cancel not recorded. Deadline/break on a started call drops the server session for neighbors; retry only if never sent (dial/write); EOF after send not auto-retried (read-only may retry once); OAuth/credentials in mcprig config; policy/profile/rate-limit/slot/quarantine/closed/unknown-server refuse isError:true pre-downstream.\n" +
+			"Raw MCP, no envelope: upstream CallToolResult as-is (content[], structuredContent if any, isError, _meta; no synthesis, FastMCP {result:...} kept; _meta raw-only). maxBytes cuts: structural keeps keys/shape + shortens arrays + _mcprig_truncated {original_bytes, returned_items, total_items, ref, local_path?} in structuredContent and compact JSON content[0].text (FastMCP wrapper: {\"result\":\"<shrunk valid JSON>\",\"_mcprig_truncated\":{same}}); text-only = NOT valid JSON (cut marker with kept/full sizes); raw fallback (non-text/unmarshalable) text cut, no _meta.mcprig/tool-out. Text cut sets _meta[\"mcprig/tool-out\"] {original_bytes, kept_bytes, local_path?, ref?} raw-only; local_path local clients only; full answer via local_path (read locally) or ref (/tool-out URL; HTTP Authorization: Bearer <set key>, ?t= spill token not key).\n" +
+			"Raw MCP envelope:true: structuredContent + same compact JSON content[0].text: success {ok:true, server, command, ms, text, data, truncated} (7 base keys); failure adds error (ok:false, 8 base keys); non_text_blocks:N optional beside either when upstream returned non-text blocks; masked; data=structuredContent with single-key FastMCP {result:...} unwrapped else parsed JSON text else null; truncated = text cut marker or root structuredContent/data _mcprig_truncated. envelope.data: clean array (no marker, truncated:true) or map with _mcprig_truncated inside; envelope.text = compact JSON of cut wrapper. maxBytes with envelope caps inner result BEFORE wrapping (envelope not cut by maxBytes, ~2x at small caps). IsError/_meta kept; all refusals reaching envelope (preflight/validation/policy/quarantine/timeout/unknown server/upstream isError) keep isError:true ok:false; only strictArgs/extra-key and non-boolean envelope stay plain (isError:true, StructuredContent null); res==nil = protocol error; envelope in invoke_many.calls[i] rejects whole batch pre-call.\n" +
+			"Code Mode (execute, tools.mcprig.invoke_command): r = unwrapped value (structuredContent/parsed JSON/string, never CallToolResult); no envelope r = upstream result (usually structuredContent, else parsed text, FastMCP {result:...} string); envelope success r={ok:true,...}; isError:true throws JS Error: envelope refusals e.message = JSON of envelope, 8 base keys plus optional non_text_blocks (JSON.parse(e.message).ok===false), strictArgs/non-boolean plain text. _meta (refreshDeferred, chain, chainError, timeoutMs, lazyMcpPolicy, mcprig/tool-out) NOT on r in execute - never read r._meta.\n" +
+			"Quarantine: changed descriptor isError:true + _meta.lazyMcpPolicy=\"quarantine\" + both hashes; ask operator (panel) or host owner; do not run mcprig approve yourself. Nested: inner mcprig/tool-out _meta stripped at outer boundary (withoutToolOutMeta) - do not seek inner full answer via inner _meta.\n" +
+			"Catch/unwrap in execute (parseMcpCatch normalizes thrown JS Error, unwrapMcpOk normalizes returned r; check ok first, e.message holds envelope JSON for envelope refusals):\n" +
+			"```js\n" +
+			"function parseMcpCatch(e){const s=String((e&&e.message)??e??\"\");let p=null;try{p=JSON.parse(s)}catch{}\n" +
+			"if(p===null&&s.startsWith(\"Error: \")){const t=s.slice(7).trim();if(t.startsWith(\"{\")||t.startsWith(\"[\")){try{p=JSON.parse(t)}catch{}}}\n" +
+			"if(Array.isArray(p))return{ok:false,form:\"batch\",items:p,error:s};\n" +
+			"if(p&&typeof p===\"object\"&&(\"ok\" in p||\"error\" in p))return{ok:false,form:\"envelope\",error:String(p.error||p.text||s),data:p.data??null,raw:p};\n" +
+			"return{ok:false,form:\"text\",error:s,data:undefined}}\n" +
+			"function unwrapMcpOk(r){if(typeof r===\"string\"){try{return{ok:true,truncated:false,data:JSON.parse(r),text:r}}catch{return{ok:true,truncated:r.includes(\"\\u043e\\u0431\\u0440\\u0435\\u0437\\u0430\\u043d\\u043e: \"),data:null,text:r}}}\n" +
+			"if(!r||typeof r!==\"object\"||Array.isArray(r))return{ok:true,truncated:false,data:r,raw:r};\n" +
+			"if(r.ok===false)return{ok:false,error:String(r.error||r.text||\"unknown error\"),raw:r};\n" +
+			"if(r.ok===true&&typeof r.truncated===\"boolean\"&&\"command\" in r)return{ok:true,truncated:r.truncated,data:r.data??null,raw:r};\n" +
+			"if(\"_mcprig_truncated\" in r)return{ok:true,truncated:true,data:r,raw:r};\n" +
+			"if(typeof r.result===\"string\"&&Object.keys(r).length===1){const t=r.result.trim();if(t.startsWith(\"{\")||t.startsWith(\"[\")){try{return{ok:true,truncated:false,data:JSON.parse(t),text:r.result}}catch{}}return{ok:true,truncated:false,data:null,text:r.result}}\n" +
+			"return{ok:true,truncated:false,data:r,raw:r}}\n" +
+			"```",
+		InputSchema: objectSchema(map[string]any{
+			"server":       map[string]any{"type": "string", "description": "Server name or <set>/<server>; required"},
+			"command_name": map[string]any{"type": "string", "description": "Command name to execute; one of command_name/command required (both only if equal)"},
+			"command":      map[string]any{"type": "string", "description": "Alias for command_name; equal value allowed with command_name"},
 			"parameters": map[string]any{
 				"type":        "object",
-				"description": "Optional downstream command input object; absent, null or \"\" means {}. Put target command inputs here, not alongside server or command_name; a non-object value is an error",
+				"description": "Optional JSON object of target args; absent/null/\"\" = {}; extra top-level keys rejected",
 			},
 			"maxBytes": map[string]any{
 				"type":        "integer",
-				"description": "Optional: byte cap on the result (default 32768, max 1048576); 0 uses default 32768, negative or over-limit errors. A cut answer names a file path (or /tool-out URL over HTTP) with the full answer",
+				"description": "Optional: byte cap (default 32768, max 1048576; 0 = default)",
 			},
 			"timeoutMs": map[string]any{
 				"type":        "integer",
-				"description": "Optional: timeout of this call in ms (1000..600000); 0 or absent uses the set's requestTimeout; outside the range errors. _meta.timeoutMs reports the limit used when one applies",
+				"description": "Optional: timeout in ms (1000..600000); 0/absent = set requestTimeout",
 			},
-		}, "server"), "command_name", "command"),
+			"envelope": map[string]any{
+				"type":        "boolean",
+				"description": "Optional: stable envelope {ok, server, command, ms, text, data, truncated, error?} in structuredContent + content[0].text",
+			},
+		}, "server"),
 	}, m.invokeCommand)
 	s.AddTool(&mcp.Tool{
 		Name:        "invoke_many",
 		Title:       "Invoke commands in batch",
 		Annotations: toolAnnotations("Invoke commands in batch", false),
-		Description: "Execute up to 8 independent downstream calls; not read-only, no rollback; effects depend on called commands (destructive/non-idempotent).\n" +
-			"Inputs: calls[]: server (name or <set>/<server>), command_name (alias command; one required, both only if equal), optional parameters/timeoutMs; empty, >8 or malformed fail isError=true before runs.\n" +
-			"Returns [{ok, server, command_name, result, error, ms, timeout_ms?}] in order (timeout_ms only with a limit); failed calls ok:false+error; partial failures are data, only all-failed isError=true.\n" +
-			"Up to 4 calls per server concurrently; auto-connect, policy, profile, rate limits, slots and quarantine as in invoke_command.\n" +
-			"maxBytes caps each answer; batch capped 1 MiB; batch budget _meta.timeoutMs only when requestTimeout is set.\n" +
-			"Prepare with describe_commands/search_tools; use invoke_command for one call or chains; split batches above 8.",
+		Description: "Execute up to 8 independent downstream calls in one batch (1..8; 0 or >8 => isError:true plain text); not read-only and no rollback (annotations conservative: destructive/non-idempotent); effects depend on each call. Use for 2..8 independent calls; NOT: one call or ordered chains -> invoke_command (batch results never unwrap FastMCP and have no envelope).\n" +
+			"Inputs: calls[] of {server (required; name or <set>/<server>), command_name (or alias command), parameters (JSON object; absent/null/\"\"={}), timeoutMs (1000..600000; 0/absent = set requestTimeout; budget includes resolveServer)}; maxBytes top-level only (per-element cap; default 32768, max 1048576). Any unknown key in an element (including envelope/maxBytes) rejects the whole batch isError:true BEFORE any call; per-element preflight failures (unknown params, types, policy, quarantine(state), closed server) return ok:false + masked error while other calls still run. Fields: ok, server, command_name, result (unpacked no-envelope form: structuredContent object as-is incl _mcprig_truncated, single text item string, whole CallToolResult for policy/quarantine/0 or 2+ content items/non-text; FastMCP {result:...} NOT unwrapped), error? (upstream isError:true => ok:false + error; policy/quarantine keep result + error), ms, timeout_ms?. Up to 4 concurrent calls per server share a session (a parallel call with small timeoutMs can drop it for neighbors); a failed call does not cancel the rest.\n" +
+			"Raw MCP: JSON array in content[0].text, no structuredContent; batch _meta.timeoutMs only when requestTimeout>0; whole batch cut at 1 MiB (maxAllowedBytes), text cut with marker/spill. Code Mode (execute, tools.mcprig.invoke_many): r = bare array [{ok,server,command_name,result,error?,ms,timeout_ms?}] (no _meta); partial failure isError:false (check item.ok); all failed => isError:true, thrown as JS Error with e.message = JSON array of elements (use parseMcpCatch: form batch, items).\n" +
+			"Errors: invalid args/extra keys are isError:true plain text; local refusals recorded in stats/raw (client cancel not recorded).",
 		InputSchema: objectSchema(map[string]any{
 			"calls": map[string]any{
 				"type":        "array",
-				"description": "Calls to run independently (at most 8, at least 1; at most 4 per server run concurrently). Each: server, command_name or command, optional parameters and timeoutMs",
-				"items": withAnyOf(map[string]any{
+				"description": "Calls to run independently (at most 8, at least 1; up to 4 per server concurrently): server, command_name or command, optional parameters/timeoutMs",
+				"items": map[string]any{
 					"type": "object",
 					"properties": map[string]any{
-						"server":       map[string]any{"type": "string", "description": "Server name, or a nested path <set>/<server>; required"},
+						"server":       map[string]any{"type": "string", "description": "Server name or <set>/<server>; required"},
 						"command_name": map[string]any{"type": "string", "description": "Command name to execute (as returned by list_commands); at least one of command_name or command required, equal values allowed together"},
 						"command":      map[string]any{"type": "string", "description": "Alias for command_name; list_commands returns the name in the command field; equal to command_name allowed together, differing values error"},
 						"parameters": map[string]any{
 							"type":        "object",
-							"description": "Optional downstream command input object; absent, null or \"\" means {}. Put target command inputs here, not alongside server or command_name",
+							"description": "Optional JSON object of target args; absent/null/\"\" = {}; extra keys rejected",
 						},
 						"timeoutMs": map[string]any{
 							"type":        "integer",
-							"description": "Optional: timeout of this call in ms (1000..600000); 0 or absent uses the set's requestTimeout; outside the range errors. The answer entry carries timeout_ms only when a limit applies",
+							"description": "Optional: timeout ms (1000..600000); 0/absent = set requestTimeout; budget includes resolveServer",
 						},
 					},
 					"required": []string{"server"},
-				}, "command_name", "command"),
+				},
 			},
 			"maxBytes": map[string]any{
 				"type":        "integer",
-				"description": "Optional: byte cap on each returned answer (default 32768, max 1048576; 0 uses default, negative or over-limit errors); the whole batch is always capped at 1 MiB. A cut entry names a file path or /tool-out URL with the full answer",
+				"description": "Optional: per-element cap (default 32768, max 1048576; 0 = default); whole batch capped at 1 MiB",
 			},
 		}, "calls"),
 	}, m.invokeMany)

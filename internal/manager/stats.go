@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/akrhin/mcprig/internal/safelog"
@@ -58,16 +59,27 @@ func (m *Manager) apiStats(req *request) error {
 		}
 		sources = append(sources, src)
 	}
-	if id != "" && id != "all" {
-		if m.store.Set(id) == nil {
+	// "*", пустой id и "all" — всегда общий срез по всем наборам. Старый
+	// существующий набор с id all выбирается только явным селектором id:all;
+	// остальные id: адресуют конкретный набор. Голый id (кроме all/*) сохранён
+	// для совместимости со старыми клиентами.
+	switch {
+	case strings.HasPrefix(id, "id:"):
+		target := strings.TrimPrefix(id, "id:")
+		if m.store.Set(target) == nil {
 			return notFound("набор не найден")
 		}
-		addDir(id, m.statsDir(id), true)
-	} else {
+		addDir(target, m.statsDir(target), true)
+	case id == "" || id == "*" || id == "all":
 		for _, set := range m.store.Sets() {
 			// Документ обещает назвать набор без каталога и здесь.
 			addDir(set.ID, m.statsDir(set.ID), false)
 		}
+	default:
+		if m.store.Set(id) == nil {
+			return notFound("набор не найден")
+		}
+		addDir(id, m.statsDir(id), true)
 	}
 
 	bucket := q.Get("bucket")

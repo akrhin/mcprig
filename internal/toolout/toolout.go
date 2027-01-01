@@ -48,6 +48,18 @@ const AnonymousOwner = "anonymous"
 // "<fp> <token>". A reader must present both.
 func OwnerPath(dump string) string { return strings.TrimSuffix(dump, ".txt") + ".owner" }
 
+// RawPath is the sidecar that marks a full raw CallToolResult dump. Text
+// dumps never get it: the dump kind lives in service metadata, not in the
+// payload bytes, so user JSON cannot turn a text answer into a typed result.
+func RawPath(dump string) string { return strings.TrimSuffix(dump, ".txt") + ".raw" }
+
+// RawDumpKind is the sidecar value written for full raw CallToolResult dumps.
+const RawDumpKind = "call_tool_result_v1"
+
+// DumpKindHeader carries the sidecar kind over HTTP /tool-out responses so an
+// outer set reads it beside the body, never from the body itself.
+const DumpKindHeader = "X-Mcprig-Dump-Kind"
+
 // setIDPattern is the shape a set id may take in a /tool-out path: panel ids
 // are [a-z0-9][a-z0-9_-]{0,63}. No slash and no ".." can pass, so the path
 // segment needs no escaping.
@@ -169,7 +181,11 @@ type Report struct {
 func Sweep(base string, cfg Config, now time.Time) (Report, error) {
 	var rep Report
 	var firstErr error
-	for _, dir := range dirs(base) {
+	dirList, dirsErr := dirs(base)
+	if dirsErr != nil {
+		firstErr = dirsErr
+	}
+	for _, dir := range dirList {
 		r, err := sweepDir(dir, cfg, now)
 		rep.Removed += r.Removed
 		rep.Freed += r.Freed
@@ -181,26 +197,41 @@ func Sweep(base string, cfg Config, now time.Time) (Report, error) {
 }
 
 // dirs lists the tool-out directories a process may own: its own and those of
-// the sets it supervises.
-func dirs(base string) []string {
+// the sets it supervises. Ошибка чтения sets возвращается вместе со списком:
+// найдённые каталоги всё равно чистятся, но молча потерять сбой нельзя.
+func dirs(base string) ([]string, error) {
 	var out []string
 	if realSubdir(base, "tool-out") {
 		out = append(out, Dir(base))
 	}
-	if realSubdir(base, "sets") {
-		if entries, err := os.ReadDir(filepath.Join(base, "sets")); err == nil {
-			for _, de := range entries {
-				// de.IsDir() у симлинка false: ссылка на каталог сюда не проходит.
-				if !de.IsDir() {
-					continue
-				}
-				if realSubdir(base, "sets", de.Name(), "tool-out") {
-					out = append(out, Dir(filepath.Join(base, "sets", de.Name())))
-				}
-			}
+	if !realSubdir(base, "sets") {
+		return out, nil
+	}
+	setsDir := filepath.Join(base, "sets")
+	setDirs, err := setToolOutDirs(setsDir, readDirHook)
+	out = append(out, setDirs...)
+	if err != nil {
+		return out, fmt.Errorf("tool-out: чтение каталога наборов %q: %w", setsDir, err)
+	}
+	return out, nil
+}
+
+// setToolOutDirs lists the tool-out directories of the sets under setsDir.
+// Записи, вернувшиеся вместе с ошибкой чтения, тоже обрабатываются: частичный
+// список каталогов всё ещё подлежит чистке.
+func setToolOutDirs(setsDir string, readDir func(string) ([]os.DirEntry, error)) ([]string, error) {
+	entries, err := readDir(setsDir)
+	var out []string
+	for _, de := range entries {
+		// de.IsDir() у симлинка false: ссылка на каталог сюда не проходит.
+		if !de.IsDir() {
+			continue
+		}
+		if realSubdir(setsDir, de.Name(), "tool-out") {
+			out = append(out, Dir(filepath.Join(setsDir, de.Name())))
 		}
 	}
-	return out
+	return out, err
 }
 
 // realSubdir проверяет, что base/<parts...> — существующий каталог текущего
@@ -305,6 +336,7 @@ func sweepDir(dir string, cfg Config, now time.Time) (Report, error) {
 			return false
 		}
 		_ = removeFileHook(OwnerPath(e.path))
+		_ = removeFileHook(RawPath(e.path))
 		rep.Removed++
 		rep.Freed += e.size
 		return true
@@ -324,10 +356,10 @@ func sweepDir(dir string, cfg Config, now time.Time) (Report, error) {
 		if !info.Mode().IsRegular() || !ownedBySelf(info) {
 			continue
 		}
-		if strings.HasSuffix(name, ".owner") {
-			// Отпечаток без парного .txt — сирота: выгрузку уже убрали, и
+		if strings.HasSuffix(name, ".owner") || strings.HasSuffix(name, ".raw") {
+			// Сирота .owner/.raw без парной .txt: выгрузку уже убрали, и
 			// открыть её некому. Парный не трогаем: он ещё нужен выгрузке.
-			dump := filepath.Join(dir, strings.TrimSuffix(name, ".owner")+".txt")
+			dump := filepath.Join(dir, strings.TrimSuffix(name, filepath.Ext(name))+".txt")
 			if _, err := os.Lstat(dump); !errors.Is(err, fs.ErrNotExist) {
 				continue
 			}
@@ -404,10 +436,12 @@ func sweepAndLog(base string, cfg Config, log *slog.Logger) {
 }
 
 // Usage sums the tool-out files under base and reports the oldest one — the
-// next to expire. fs.ErrNotExist means there is no tool-out at all.
+// next to expire. fs.ErrNotExist means there is no tool-out at all. A sets
+// directory read error returns zero totals and that error, not partial sums.
 func Usage(base string) (size int64, count int, oldest time.Time, err error) {
+	dirList, dirsErr := dirs(base)
 	found := false
-	for _, dir := range dirs(base) {
+	for _, dir := range dirList {
 		list, err := os.ReadDir(dir)
 		if err != nil {
 			if os.IsNotExist(err) {
@@ -417,8 +451,8 @@ func Usage(base string) (size int64, count int, oldest time.Time, err error) {
 		}
 		found = true
 		for _, de := range list {
-			if de.IsDir() || strings.HasSuffix(de.Name(), ".owner") {
-				continue // отпечаток — не выгрузка: его байты в счёт не идут
+			if de.IsDir() || strings.HasSuffix(de.Name(), ".owner") || strings.HasSuffix(de.Name(), ".raw") {
+				continue // sidecar — не выгрузка: его байты в счёт не идут
 			}
 			info, err := de.Info()
 			if err != nil {
@@ -430,6 +464,9 @@ func Usage(base string) (size int64, count int, oldest time.Time, err error) {
 				oldest = info.ModTime()
 			}
 		}
+	}
+	if dirsErr != nil {
+		return 0, 0, time.Time{}, dirsErr
 	}
 	if !found {
 		return 0, 0, time.Time{}, fs.ErrNotExist

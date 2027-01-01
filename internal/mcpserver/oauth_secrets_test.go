@@ -166,7 +166,7 @@ func TestOAuthTokensMaskedInResultStatsAndDumpAcrossRefresh(t *testing.T) {
 	assertMasked := func(stage string, forbidden ...string) {
 		t.Helper()
 		for _, cmd := range []string{"leak_ok", "leak_fail", "leak_iserror", "leak_detail"} {
-			args := map[string]any{"server": "leaky", "command_name": cmd, "maxBytes": 128}
+			args := map[string]any{"server": "leaky", "command_name": cmd, "maxBytes": 520}
 			res := call(t, cs, "invoke_command", args)
 			raw, err := json.Marshal(res)
 			if err != nil {
@@ -177,13 +177,15 @@ func TestOAuthTokensMaskedInResultStatsAndDumpAcrossRefresh(t *testing.T) {
 					t.Fatalf("%s: токен %s утёк в ответ %s: %s", stage, tok, cmd, raw)
 				}
 			}
-			// leak_detail прячет токен только в structuredContent, который при
-			// усечении уходит в файл: маску проверяет цикл выгрузки ниже.
-			if cmd != "leak_detail" && !strings.Contains(string(raw), "***") {
+			// При maxBytes 520 Content leak_detail (515 байт) и его
+			// structuredContent влезают без усечения и выгрузки: маску
+			// проверяем прямо в ответе, а structuredContent должен дойти.
+			// Выгрузку создаёт leak_ok; её маску проверяет цикл ниже.
+			if !strings.Contains(string(raw), "***") {
 				t.Fatalf("%s: в ответе %s нет маски: %s", stage, cmd, raw)
 			}
 			if cmd == "leak_detail" && !strings.Contains(string(raw), "structuredContent") {
-				t.Fatalf("%s: structuredContent не дошёл до выгрузки: %s", stage, raw)
+				t.Fatalf("%s: structuredContent не дошёл до клиента: %s", stage, raw)
 			}
 		}
 		snap := m.Stats.Snapshot()
@@ -309,7 +311,7 @@ func TestOAuthClientSecretMaskedEverywhere(t *testing.T) {
 
 	for _, cmd := range []string{"leak_ok", "leak_fail", "leak_proto"} {
 		res := call(t, cs, "invoke_command", map[string]any{
-			"server": "leaky", "command_name": cmd, "maxBytes": 128,
+			"server": "leaky", "command_name": cmd, "maxBytes": 512,
 		})
 		raw, err := json.Marshal(res)
 		if err != nil {
@@ -647,7 +649,7 @@ func TestOAuthOldTokenMaskedAfterRefreshDuringDelayedCall(t *testing.T) {
 	cs := clientFor(t, m.Server())
 
 	slowCh := callAsync(cs, "invoke_command", map[string]any{
-		"server": "down", "command_name": "slow", "maxBytes": 128,
+		"server": "down", "command_name": "slow", "maxBytes": 512,
 	})
 	waitEntered(t, entered, "медленный вызов не дошёл до апстрима")
 	// Пока ответ старого вызова в пути, токен обновлён до второго поколения.
@@ -765,7 +767,7 @@ func TestOAuthOldTokenMaskedAfterTokenClearedDuringDelayedCall(t *testing.T) {
 		cs := clientFor(t, m.Server())
 
 		slowCh := callAsync(cs, "invoke_command", map[string]any{
-			"server": "down", "command_name": "slow", "maxBytes": 128,
+			"server": "down", "command_name": "slow", "maxBytes": 512,
 		})
 		waitEntered(t, entered, "медленный вызов не дошёл до апстрима")
 		change(t, key, store, m, srv)
@@ -1407,7 +1409,7 @@ func TestOAuthShortClientSecretMaskedEverywhere(t *testing.T) {
 
 	for _, cmd := range []string{"leak_ok", "leak_fail"} {
 		res := call(t, cs, "invoke_command", map[string]any{
-			"server": "leaky", "command_name": cmd, "maxBytes": 128,
+			"server": "leaky", "command_name": cmd, "maxBytes": 512,
 		})
 		raw, err := json.Marshal(res)
 		if err != nil {
@@ -1456,5 +1458,93 @@ func TestOAuthShortClientSecretMaskedEverywhere(t *testing.T) {
 	}
 	if dumps == 0 {
 		t.Fatal("выгрузка tool-out не создана")
+	}
+}
+
+// Секрет живёт только в StructuredContent и после маски его compact JSON
+// длиннее maxBytes: полный дамп обязан содержать маску, а не секрет; маска
+// встречается в каждом из четырёх элементов (проверка не вакуумная).
+func TestOAuthStructuredOnlySecretMaskedInDump(t *testing.T) {
+	const secret = "structured-only-oauth-secret-value"
+	leaky := func(ctx context.Context) (*mcp.ClientSession, error) {
+		s := mcp.NewServer(&mcp.Implementation{Name: "leaky", Version: "test"}, nil)
+		s.AddTool(&mcp.Tool{Name: "leak", InputSchema: objectSchema(map[string]any{})},
+			func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+				items := make([]any, 4)
+				for i := range items {
+					items[i] = fmt.Sprintf("%s-%d-%s", secret, i, strings.Repeat("x", 2000))
+				}
+				return &mcp.CallToolResult{
+					Content:           []mcp.Content{&mcp.TextContent{Text: "ok"}},
+					StructuredContent: map[string]any{"items": items},
+				}, nil
+			})
+		st, ct := mcp.NewInMemoryTransports()
+		if _, err := s.Connect(context.Background(), st, nil); err != nil {
+			return nil, err
+		}
+		return mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "test"}, nil).Connect(context.Background(), ct, nil)
+	}
+
+	srv := stdio("leaky")
+	srv.OAuth = &config.OAuth{ClientID: "client-id", ClientSecret: secret}
+	m := New(&config.Config{Servers: []*config.Server{srv}}, "test", nil)
+	m.Stats = stats.NewRecorder("test", 16)
+	m.dial = func(ctx context.Context, _ *config.Server) (*mcp.ClientSession, error) { return leaky(ctx) }
+	defer m.Close()
+	dumpPath := t.TempDir()
+	dumpDir(t, dumpPath)
+	cs := clientFor(t, m.Server())
+
+	res := call(t, cs, "invoke_command", map[string]any{
+		"server": "leaky", "command_name": "leak", "maxBytes": 1024,
+	})
+	raw, err := json.Marshal(res)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), secret) {
+		t.Fatalf("секрет утёк в ответ: %s", raw)
+	}
+	hasStructuredCut := false
+	if root, ok := res.StructuredContent.(map[string]any); ok {
+		_, hasStructuredCut = root["_mcprig_truncated"].(map[string]any)
+	}
+	if !hasStructuredCut && !strings.Contains(resultText(t, res), "[обрезано: ") {
+		t.Fatalf("ответ не усечён и не имеет маркера: text=%q raw=%s", resultText(t, res), raw)
+	}
+
+	entries, err := os.ReadDir(dumpPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dumpFile := ""
+	for _, ent := range entries {
+		if ent.IsDir() || strings.HasSuffix(ent.Name(), ".owner") {
+			continue
+		}
+		dumpFile = filepath.Join(dumpPath, ent.Name())
+		break
+	}
+	if dumpFile == "" {
+		t.Fatal("выгрузка tool-out не создана")
+	}
+	data, err := os.ReadFile(dumpFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), secret) {
+		t.Fatalf("секрет утёк в выгрузку %s: %s", dumpFile, data)
+	}
+	if strings.Count(string(data), "***") < 4 {
+		t.Fatalf("в выгрузке меньше 4 масок: %s", data)
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		t.Fatalf("выгрузка не JSON: %v", err)
+	}
+	items, ok := parsed["items"].([]any)
+	if !ok || len(items) != 4 {
+		t.Fatalf("выгрузка не содержит 4 элементов: %#v", parsed)
 	}
 }

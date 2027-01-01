@@ -7,16 +7,16 @@ package mcpserver
 // and 34 doc mentions for no behaviour change.
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"unicode/utf8"
 
@@ -47,26 +47,380 @@ const (
 // A variable so a test can point the dump at a directory of its own.
 var toolOutDir = func() string { return toolout.Dir(toolout.Base()) }
 
-// maxStructBytes bounds the structural cut: a JSON document is parsed whole, so
-// an answer above this is cut raw instead of costing that much memory.
-const maxStructBytes = 8 << 20
-
-// structuredCutNote follows the raw cut marker when the answer also carried
-// structuredContent: the structure does not reach the text slice.
+// structuredCutNote follows an older raw cut marker when the answer also
+// carried structuredContent. Kept for nested restore: an inner set built
+// before the structural cut can still hand it over.
 const structuredCutNote = "\n[structuredContent больше maxBytes: полный ответ в файле]"
 
 // truncateResult caps a downstream answer at maxBytes and points at the full
-// one. An answer that fits is returned untouched: no file, no marker. The head
-// that the caller sees is kept in memory, the rest streams to the file. A JSON
-// answer is cut structurally, so it stays valid JSON; anything else gets a
-// trailing marker. The marker names the file by path, or by its /tool-out URL
-// when the manager serves HTTP with a key. The dump remembers the caller's key
-// fingerprint and carries a token of its own, so neither the key (or its
-// holder) nor a name alone reads it.
+// one. An answer that fits is returned untouched: no file, no marker.
+//
+// A structuredContent answer is cut structurally on a copy: only array lengths
+// shrink to a prefix, map keys and values stay byte-for-byte intact, and both
+// Content (one compact JSON text) and StructuredContent carry the same object
+// with a _mcprig_truncated header. The size metric is the compact JSON of
+// structuredContent — the single payload the caller actually receives. A
+// text-only answer stays text: the head is cut on a UTF-8 (and, where possible,
+// a word) boundary and a marker naming the full dump is appended, marker
+// included in maxBytes. Anything else (images, resources) is cut as the raw
+// JSON envelope. The dump remembers the caller's key fingerprint and carries a
+// token of its own, so neither the key (or its holder) nor a name alone reads
+// it. Local clients also get the dump's absolute path; remote clients get only
+// the URL.
 func (m *Manager) truncateResult(ctx context.Context, res *mcp.CallToolResult, maxBytes int) (*mcp.CallToolResult, error) {
-	// headLimit carries maxBytes plus one rune of slack: the cut may land
-	// inside a multi-byte rune and the check needs the byte after it.
-	w := &spillWriter{headLimit: maxBytes + utf8.UTFMax, owner: dumpOwner(ctx)}
+	if res == nil {
+		return nil, nil
+	}
+	res = withoutToolOutMeta(res)
+	if res.StructuredContent != nil {
+		return m.truncateStructuredResult(ctx, res, maxBytes)
+	}
+	if isTextOnly(res.Content) {
+		return m.truncateTextResult(ctx, res, maxBytes)
+	}
+	return m.truncateRawResult(ctx, res, maxBytes)
+}
+
+func isTextOnly(content []mcp.Content) bool {
+	for _, item := range content {
+		if _, ok := item.(*mcp.TextContent); !ok {
+			return false
+		}
+	}
+	return true
+}
+
+func joinText(content []mcp.Content) string {
+	texts := make([]string, 0, len(content))
+	for _, item := range content {
+		if t, ok := item.(*mcp.TextContent); ok {
+			texts = append(texts, t.Text)
+		}
+	}
+	return strings.Join(texts, "\n")
+}
+
+func copyMeta(meta mcp.Meta) mcp.Meta {
+	if meta == nil {
+		return nil
+	}
+	out := make(mcp.Meta, len(meta))
+	for k, v := range meta {
+		out[k] = v
+	}
+	return out
+}
+
+// withoutToolOutMeta drops an inherited mcprig/tool-out pointer (an inner
+// set's local path and spill token) on a copy; the input result and its Meta
+// stay untouched.
+func withoutToolOutMeta(res *mcp.CallToolResult) *mcp.CallToolResult {
+	if res == nil || len(res.Meta) == 0 {
+		return res
+	}
+	if _, ok := res.Meta[toolOutMetaKey]; !ok {
+		return res
+	}
+	cp := *res
+	if len(res.Meta) == 1 {
+		cp.Meta = nil
+		return &cp
+	}
+	meta := make(mcp.Meta, len(res.Meta)-1)
+	for k, v := range res.Meta {
+		if k != toolOutMetaKey {
+			meta[k] = v
+		}
+	}
+	cp.Meta = meta
+	return &cp
+}
+
+func cutResult(res *mcp.CallToolResult, text string, structured any) *mcp.CallToolResult {
+	return &mcp.CallToolResult{
+		Content:           []mcp.Content{&mcp.TextContent{Text: text}},
+		StructuredContent: structured,
+		IsError:           res.IsError,
+		Meta:              copyMeta(res.Meta),
+	}
+}
+
+// toolOutMetaKey is the _meta key carrying the spill pointer of a text cut in
+// machine-readable form; the Russian marker stays in the text for people.
+const toolOutMetaKey = "mcprig/tool-out"
+
+// addToolOutMeta attaches the dump pointer to the freshly built cut result
+// without touching the original result's _meta.
+func addToolOutMeta(res *mcp.CallToolResult, target toolOutTarget, originalBytes, keptBytes int64) {
+	info := map[string]any{
+		"original_bytes": originalBytes,
+		"kept_bytes":     keptBytes,
+	}
+	if target.localPath != "" {
+		info["local_path"] = target.localPath
+	}
+	if target.ref != "" {
+		info["ref"] = target.ref
+	}
+	if res.Meta == nil {
+		res.Meta = mcp.Meta{}
+	}
+	res.Meta[toolOutMetaKey] = info
+}
+
+// truncateStructuredResult handles an answer with StructuredContent. The
+// structured shape is preserved only when the compact structuredContent itself
+// exceeds maxBytes and its skeleton with _mcprig_truncated fits: keys and
+// values stay intact and arrays shrink to the largest fitting prefix. If the
+// compact structuredContent fits but the original Content is too large, only
+// the text is cut (for text-only Content) or the raw envelope fallback runs
+// (non-text Content); StructuredContent is left untouched. When the structured
+// skeleton does not fit, or the root is not a JSON object, the caller gets an
+// honest text-only cut of the compact JSON with StructuredContent nil; the
+// already-written dump still holds the full compact JSON.
+func (m *Manager) truncateStructuredResult(ctx context.Context, res *mcp.CallToolResult, maxBytes int) (*mcp.CallToolResult, error) {
+	compact, err := json.Marshal(res.StructuredContent)
+	if err != nil {
+		// Значение не сериализуется (chan/func в нештатном ответе): честный
+		// сырой срез конверта — тот же путь, что для не-текстового Content.
+		return m.truncateRawResult(ctx, res, maxBytes)
+	}
+	if len(compact) <= maxBytes {
+		if isTextOnly(res.Content) {
+			full := joinText(res.Content)
+			if len(full) <= maxBytes {
+				return res, nil
+			}
+			return m.truncateTextAnswer(ctx, res, full, maxBytes, res.StructuredContent)
+		}
+		if contentBytes(res, maxBytes) <= maxBytes {
+			return res, nil
+		}
+		return m.truncateRawResult(ctx, res, maxBytes)
+	}
+	// Mixed results (small non-text blocks beside a structured payload) spill
+	// the full raw response, not just the structure, so an attachment survives
+	// in the dump; non-text blocks share maxBytes with content[0] and stay on
+	// the wire only when the whole cut fits the shared budget.
+	nonText := nonTextContent(res.Content)
+	mixed := len(nonText) > 0
+	nonTextSize := 0
+	if mixed {
+		nonTextSize = nonTextBytes(nonText)
+	}
+	textBudget := maxBytes
+	reserveBlocks := mixed && nonTextSize > 0 && nonTextSize < maxBytes
+	if reserveBlocks {
+		textBudget = maxBytes - nonTextSize
+	}
+	var path, token string
+	var head []byte
+	var total int64
+	if mixed {
+		path, token, head, total, err = spillFullResult(ctx, res, maxBytes)
+	} else {
+		path, token, err = spillOverLimit(ctx, compact, maxBytes)
+	}
+	if err != nil {
+		return nil, err
+	}
+	target := m.locateToolOut(ctx, path, token)
+	cleanup := func() {
+		_ = os.Remove(path)
+		_ = os.Remove(toolout.OwnerPath(path))
+		_ = os.Remove(toolout.RawPath(path))
+	}
+	// cutStructural cuts the compact payload preserving its structured shape
+	// within budget; ok=false means the structural skeleton does not fit this
+	// budget or the root does not support a structural cut. Blocks append only
+	// when content[0] + blocks fit maxBytes.
+	cutStructural := func(budget int, withBlocks bool) (out *mcp.CallToolResult, ok bool, err error) {
+		if tree, raw, ok, err := truncateFastMCPTree(ctx, compact, budget, target.ref, target.localPath); err != nil {
+			return nil, false, err
+		} else if ok {
+			cut := cutResult(res, string(raw), tree)
+			if withBlocks && len(raw)+nonTextSize <= maxBytes {
+				cut.Content = append(cut.Content, nonText...)
+			}
+			return cut, len(raw) <= budget, nil
+		}
+		tree, raw, ok, err := truncateStructuredTree(compact, budget, target.ref, target.localPath)
+		if err != nil {
+			return nil, false, err
+		}
+		if !ok {
+			return nil, false, nil
+		}
+		cut := cutResult(res, string(raw), tree)
+		if withBlocks && len(raw)+nonTextSize <= maxBytes {
+			cut.Content = append(cut.Content, nonText...)
+		}
+		return cut, len(raw) <= budget, nil
+	}
+	textFallbackCut := func(budget int, withBlocks bool) (out *mcp.CallToolResult, fits bool) {
+		text, _ := fitCut(string(head), budget, target.marker(path, total), false)
+		cut := cutResult(res, text, nil)
+		if withBlocks && len(text)+nonTextSize <= maxBytes {
+			cut.Content = append(cut.Content, nonText...)
+		}
+		return cut, len(text) <= budget
+	}
+	rootIsObject := len(compact) > 0 && compact[0] == '{'
+	if reserveBlocks {
+		cut, structural, fits, err := func() (*mcp.CallToolResult, bool, bool, error) {
+			cut, ok, err := cutStructural(textBudget, true)
+			if err != nil {
+				return nil, false, false, err
+			}
+			if ok {
+				return cut, true, true, nil
+			}
+			if mixed {
+				cut, fits := textFallbackCut(textBudget, true)
+				return cut, false, fits, nil
+			}
+			return m.cutTextWithSpill(ctx, res, string(compact), maxBytes, path, token, nil), false, true, nil
+		}()
+		if err != nil {
+			cleanup()
+			return nil, err
+		}
+		if structural {
+			return cut, nil
+		}
+		if rootIsObject {
+			// A whole object root may fit only at the full cap: do not turn a
+			// fitting structural answer into a text fragment just because the
+			// reserved attachment budget was too small. Retry structurally
+			// without attachments; the blocks stay in the dump.
+			scut, sok, err := cutStructural(maxBytes, false)
+			if err != nil {
+				cleanup()
+				return nil, err
+			}
+			if sok {
+				return scut, nil
+			}
+		}
+		if fits {
+			return cut, nil
+		}
+	}
+	cut, _, err := func() (*mcp.CallToolResult, bool, error) {
+		if cut, ok, err := cutStructural(maxBytes, false); err != nil {
+			return nil, false, err
+		} else if ok {
+			return cut, true, nil
+		}
+		if mixed {
+			cut, _ := textFallbackCut(maxBytes, false)
+			return cut, false, nil
+		}
+		return m.cutTextWithSpill(ctx, res, string(compact), maxBytes, path, token, nil), true, nil
+	}()
+	if err != nil {
+		cleanup()
+		return nil, err
+	}
+	return cut, nil
+}
+
+// nonTextBytes is the encoded size of non-text Content blocks, or maxBytes+1
+// when one cannot be marshalled.
+func nonTextBytes(items []mcp.Content) int {
+	total := 0
+	for _, item := range items {
+		raw, err := json.Marshal(item)
+		if err != nil {
+			return defaultMaxBytes + 1
+		}
+		total += len(raw)
+	}
+	return total
+}
+
+// spillFullResult streams the full raw response (content and structuredContent)
+// into a dump, returning the head kept for a text cut when structural cutting
+// cannot proceed. Used for mixed results so the attachment is not lost.
+func spillFullResult(ctx context.Context, res *mcp.CallToolResult, maxBytes int) (path, token string, head []byte, total int64, err error) {
+	w := &spillWriter{headLimit: maxBytes + utf8.UTFMax, owner: dumpOwner(ctx), kind: toolout.RawDumpKind}
+	if err := writePayload(w, res); err != nil {
+		w.abort()
+		return "", "", nil, 0, err
+	}
+	if err := w.ensureFile(); err != nil {
+		w.abort()
+		return "", "", nil, 0, err
+	}
+	path = w.file.Name()
+	if err := w.finish(); err != nil {
+		return "", "", nil, 0, err
+	}
+	return path, w.token, w.head, w.total, nil
+}
+
+// contentBytes estimates what the original Content items cost in bytes: text
+// items by their length plus the newline separators joinText inserts, anything
+// else by its JSON encoding. A value that cannot be marshalled is reported
+// above maxBytes so the result goes to the truncation/fallback path instead of
+// being passed through unchecked.
+func contentBytes(res *mcp.CallToolResult, maxBytes int) int {
+	total, texts := 0, 0
+	for _, item := range res.Content {
+		if t, ok := item.(*mcp.TextContent); ok {
+			total += len(t.Text)
+			texts++
+			continue
+		}
+		raw, err := json.Marshal(item)
+		if err != nil {
+			return maxBytes + 1
+		}
+		total += len(raw)
+	}
+	if texts > 1 {
+		total += texts - 1
+	}
+	return total
+}
+
+// cutTextWithSpill builds the text-only cut result for an already-spilled full
+// payload; structured is nil for text-only answers or the untouched original
+// StructuredContent when only a large text Content had to be cut.
+func (m *Manager) cutTextWithSpill(ctx context.Context, res *mcp.CallToolResult, full string, maxBytes int, path, token string, structured any) *mcp.CallToolResult {
+	target := m.locateToolOut(ctx, path, token)
+	marker := target.marker(path, int64(len(full)))
+	text, kept := fitCut(full, maxBytes, marker, true)
+	out := cutResult(res, text, structured)
+	addToolOutMeta(out, target, int64(len(full)), int64(kept))
+	return out
+}
+
+// truncateTextResult cuts a text-only answer: the head stays text (never a
+// fabricated structuredContent), and the marker with the full dump follows.
+func (m *Manager) truncateTextResult(ctx context.Context, res *mcp.CallToolResult, maxBytes int) (*mcp.CallToolResult, error) {
+	full := joinText(res.Content)
+	if len(full) <= maxBytes {
+		return res, nil
+	}
+	return m.truncateTextAnswer(ctx, res, full, maxBytes, nil)
+}
+
+func (m *Manager) truncateTextAnswer(ctx context.Context, res *mcp.CallToolResult, full string, maxBytes int, structured any) (*mcp.CallToolResult, error) {
+	path, token, err := spillOverLimit(ctx, []byte(full), maxBytes)
+	if err != nil {
+		return nil, err
+	}
+	return m.cutTextWithSpill(ctx, res, full, maxBytes, path, token, structured), nil
+}
+
+// truncateRawResult keeps the old envelope fallback for non-text content
+// (images, resources, blobs) and for a structuredContent that cannot be
+// marshalled. The envelope streams to the dump, the caller keeps the head.
+func (m *Manager) truncateRawResult(ctx context.Context, res *mcp.CallToolResult, maxBytes int) (*mcp.CallToolResult, error) {
+	w := &spillWriter{headLimit: maxBytes + utf8.UTFMax, owner: dumpOwner(ctx), kind: toolout.RawDumpKind}
+	// Тип raw-дампа живёт в sidecar .raw рядом с файлом, а не в теле JSON:
+	// внешний набор читает его отдельно и не доверяет пользовательскому JSON.
 	if err := writePayload(w, res); err != nil {
 		w.abort()
 		return nil, err
@@ -82,282 +436,125 @@ func (m *Manager) truncateResult(ctx context.Context, res *mcp.CallToolResult, m
 	if err := w.finish(); err != nil {
 		return nil, err
 	}
-	ref := m.toolOutRef(ctx, path, w.token)
-	mark := fmt.Sprintf("ответ усечён: %d байт, полный ответ — %s", w.total, ref)
-	if w.total <= maxStructBytes {
-		if raw, err := os.ReadFile(path); err == nil {
-			if text, ok := truncateJSON(raw, maxBytes, mark); ok {
-				return &mcp.CallToolResult{
-					IsError: res.IsError,
-					Content: []mcp.Content{&mcp.TextContent{Text: text}},
-				}, nil
-			}
-		}
-	}
-	note := ""
-	if res.StructuredContent != nil {
-		// Без этой строки клиент со structured-смыслом (ticktick и подобные)
-		// видит пустой ответ: структура в текстовый срез не попадает.
-		note = structuredCutNote
-	}
-	marker := func(cut int) string {
-		return fmt.Sprintf("\n[обрезано: %d из %d байт, полный ответ — %s]", cut, w.total, ref) + note
-	}
-	cut := maxBytes
-	if cut > len(w.head) {
-		cut = len(w.head)
-	}
-	for cut > 0 && cut < len(w.head) && !utf8.RuneStart(w.head[cut]) {
-		cut--
-	}
-	// maxBytes — предел ответа, и маркер тоже занимает место. Если маркер
-	// помещается в предел, укорачиваем голову под него; если сам маркер
-	// длиннее предела (крошечный maxBytes), сохраняем контракт маркера и
-	// режем голову по maxBytes, как раньше.
-	if len(marker(0)) <= maxBytes {
-		for cut > 0 {
-			over := cut + len(marker(cut)) - maxBytes
-			if over <= 0 {
-				break
-			}
-			next := cut - over
-			if next < 0 {
-				next = 0
-			}
-			for next > 0 && !utf8.RuneStart(w.head[next]) {
-				next--
-			}
-			cut = next
-		}
-	}
-	text := string(w.head[:cut]) + marker(cut)
-	return &mcp.CallToolResult{
-		IsError: res.IsError,
-		Content: []mcp.Content{&mcp.TextContent{Text: text}},
-	}, nil
+	target := m.locateToolOut(ctx, path, w.token)
+	marker := target.marker(path, w.total)
+	text, _ := fitCut(string(w.head), maxBytes, marker, false)
+	return cutResult(res, text, nil), nil
 }
 
-// truncateJSON keeps the answer valid JSON: it shortens string values until the
-// document fits maxBytes and records the cut inside the document — a marker
-// appended after JSON text would break it. When no string is above the floor,
-// whole records go instead: an array loses its tail, an object its largest
-// entries, and the values that remain are untouched. ok is false when the
-// payload is not one JSON document (or the cap leaves no room for the marker),
-// and the caller falls back to a raw cut.
-func truncateJSON(raw []byte, maxBytes int, mark string) (string, bool) {
-	var v any
-	// UseNumber: усечение не должно переписывать число, потеряв цифры больше
-	// 2^53, — в схеме это испортило бы несекретный литерал.
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.UseNumber()
-	if err := dec.Decode(&v); err != nil {
-		return "", false
+// spillOverLimit writes payload to a dump file. Called only for payloads known
+// to exceed maxBytes; the head is held in memory so the failure seams see the
+// same head-then-body write pattern as the streaming raw path.
+func spillOverLimit(ctx context.Context, payload []byte, maxBytes int) (string, string, error) {
+	w := &spillWriter{headLimit: maxBytes + utf8.UTFMax, owner: dumpOwner(ctx)}
+	if _, err := w.Write(payload); err != nil {
+		w.abort()
+		return "", "", err
 	}
-	// Место под признак усечения: ключ, кавычки, запятая. В JSON обратные
-	// слэши маркера (Windows-путь) удваиваются, поэтому считаем длину
-	// экранированной строки.
-	markJSON, err := json.Marshal(mark)
-	if err != nil {
-		return "", false
+	if err := w.ensureFile(); err != nil {
+		w.abort()
+		return "", "", err
 	}
-	target := maxBytes - (len(markJSON) - 2) - 24
-	if target <= 0 {
-		return "", false
+	path := w.file.Name()
+	if err := w.finish(); err != nil {
+		return "", "", err
 	}
-	for range 32 {
-		out, err := json.Marshal(v)
-		if err != nil {
-			return "", false
-		}
-		over := len(out) - target
-		if over <= 0 {
-			break
-		}
-		// Сначала длинные строки: короткие id и пути остаются целыми.
-		if shrinkStrings(&v, over) {
-			continue
-		}
-		// Строк выше порога не осталось — режем целыми записями, а не
-		// посреди значения: иначе «документ» становится невалидным.
-		if !dropRecords(&v) {
-			break
-		}
-	}
-	// Патологическая вложенность: 32 делений не хватило — пустой контейнер
-	// с маркером влезает при target > 0.
-	if out, err := json.Marshal(v); err != nil {
-		return "", false
-	} else if len(out) > target {
-		switch v.(type) {
-		case map[string]any:
-			v = map[string]any{}
-		case []any:
-			v = []any{}
-		default:
-			return "", false
-		}
-	}
-	marked, ok := withMark(v, mark)
-	if !ok {
-		return "", false
-	}
-	out, err := json.Marshal(marked)
-	if err != nil || len(out) > maxBytes {
-		return "", false
-	}
-	return string(out), true
+	return path, w.token, nil
 }
 
-// dropRecords removes whole records from a JSON container: half of an array's
-// tail, or the largest half of an object's entries by marshalled size. The
-// remaining values stay exactly as they came, so the answer remains readable
-// JSON. False — there is no record left to drop.
-func dropRecords(v *any) bool {
-	switch t := (*v).(type) {
-	case []any:
-		if len(t) == 0 {
-			return false
-		}
-		*v = t[:len(t)/2]
+// isLocalClient reports whether the caller is on this host: stdio (no client
+// address), a loopback peer, localhost, or a peer whose IP equals the local
+// address of the accepted socket from http.LocalAddrContextKey (same-host LAN
+// IP). Only connection addresses are used — never Host or X-Forwarded-For.
+// Behind a local reverse proxy the divider is coarse, not a security boundary.
+func isLocalClient(ctx context.Context) bool {
+	addr := stats.ClientAddr(ctx)
+	if addr == "" {
 		return true
-	case map[string]any:
-		if len(t) == 0 {
-			return false
-		}
-		type sized struct {
-			key string
-			n   int
-		}
-		items := make([]sized, 0, len(t))
-		for k, val := range t {
-			raw, err := json.Marshal(val)
-			n := len(raw)
-			if err != nil {
-				n = 0
-			}
-			items = append(items, sized{key: k, n: n})
-		}
-		sort.Slice(items, func(i, j int) bool {
-			if items[i].n != items[j].n {
-				return items[i].n > items[j].n
-			}
-			// Равные размеры — по имени: обход map случаен, и без tie-break
-			// состав оставшихся записей менялся бы от прогона к прогону.
-			return items[i].key < items[j].key
-		})
-		for _, it := range items[:max(len(items)/2, 1)] {
-			delete(t, it.key)
-		}
+	}
+	if strings.EqualFold(addr, "localhost") {
 		return true
+	}
+	ip := net.ParseIP(addr)
+	if ip == nil {
+		return false
+	}
+	if ip.IsLoopback() {
+		return true
+	}
+	if la, ok := ctx.Value(http.LocalAddrContextKey).(net.Addr); ok && la != nil {
+		if localIP := addrIP(la); localIP != nil && localIP.Equal(ip) {
+			return true
+		}
 	}
 	return false
 }
 
-// stringFloor keeps short values (ids, paths, names) intact while the long
-// fields shrink: cutting every string by a share mangles identifiers and makes
-// the answer useless in a different way than a raw cut.
-const stringFloor = 32
-
-// shrinkStrings cuts at least over bytes off the document's longest strings,
-// longest first. False — nothing left above the floor, yet the answer is still
-// too big; truncateJSON then drops whole records instead of cutting mid-value.
-func shrinkStrings(v *any, over int) bool {
-	var lens []int
-	eachString(*v, func(s string) {
-		if len(s) > stringFloor {
-			lens = append(lens, len(s))
-		}
-	})
-	if len(lens) == 0 {
-		return false
+func addrIP(addr net.Addr) net.IP {
+	if tcp, ok := addr.(*net.TCPAddr); ok {
+		return tcp.IP
 	}
-	sort.Sort(sort.Reverse(sort.IntSlice(lens)))
-	// Самый высокий порог, который освобождает over байт: чем он выше, тем
-	// меньше строк укорочено.
-	keep := stringFloor
-	prefix := 0
-	for j, n := range lens {
-		prefix += n
-		cand := (prefix - over) / (j + 1)
-		if cand < stringFloor {
-			cand = stringFloor
-		}
-		keep = cand
-		if cand <= n {
-			break
-		}
+	if host, _, err := net.SplitHostPort(addr.String()); err == nil {
+		return net.ParseIP(host)
 	}
-	*v = mapStrings(*v, func(s string) string {
-		if len(s) <= keep {
-			return s
-		}
-		return cutRunes(s, keep)
-	})
-	return true
+	return net.ParseIP(addr.String())
 }
 
-func eachString(v any, f func(string)) {
-	switch t := v.(type) {
-	case string:
-		f(t)
-	case map[string]any:
-		for _, item := range t {
-			eachString(item, f)
-		}
-	case []any:
-		for _, item := range t {
-			eachString(item, f)
-		}
-	}
+// toolOutTarget is what the marker and the structured header may reveal about
+// one dump: ref is the reachable address, localPath exists only for local
+// clients.
+type toolOutTarget struct {
+	ref       string
+	localPath string
+	httpURL   bool
+	local     bool
 }
 
-func mapStrings(v any, f func(string) string) any {
-	switch t := v.(type) {
-	case string:
-		return f(t)
-	case map[string]any:
-		for k, item := range t {
-			t[k] = mapStrings(item, f)
-		}
-		return t
-	case []any:
-		for i, item := range t {
-			t[i] = mapStrings(item, f)
+func (m *Manager) locateToolOut(ctx context.Context, path, token string) toolOutTarget {
+	local := isLocalClient(ctx)
+	if m.ToolOutURL.Load() {
+		t := toolOutTarget{ref: m.toolOutURL(ctx, path, token), httpURL: true, local: local}
+		if local {
+			t.localPath = path
 		}
 		return t
 	}
-	return v
+	if local {
+		return toolOutTarget{ref: path + "?t=" + token, localPath: path, local: true}
+	}
+	return toolOutTarget{}
 }
 
-// cutRunes keeps the first n bytes of s without splitting a rune.
-func cutRunes(s string, n int) string {
-	if n >= len(s) {
-		return s
+// marker builds the cut marker for a given kept head length. For a local
+// HTTP client the URL stays last before the closing bracket, so the
+// deploy-matrix grep 'полный ответ — [^]"]*' still yields exactly the URL.
+func (t toolOutTarget) marker(path string, total int64) func(int) string {
+	prefix := func(cut int) string {
+		return fmt.Sprintf("\n[обрезано: %d из %d байт, ", cut, total)
 	}
-	for n > 0 && !utf8.RuneStart(s[n]) {
-		n--
+	switch {
+	case t.httpURL && t.local:
+		return func(cut int) string {
+			return prefix(cut) + "локальный файл — " + path + ", полный ответ — " + t.ref + "]"
+		}
+	case t.httpURL && t.ref != "":
+		return func(cut int) string { return prefix(cut) + "полный ответ — " + t.ref + "]" }
+	case t.local:
+		return func(cut int) string { return prefix(cut) + "полный ответ — " + t.ref + "]" }
+	default:
+		return func(cut int) string {
+			return prefix(cut) + "полный ответ недоступен удалённому клиенту]"
+		}
 	}
-	return s[:n]
 }
 
-// withMark puts the cut into the document itself: an object gains the key, an
-// array an element. A scalar has nowhere to put it.
-func withMark(v any, mark string) (any, bool) {
-	switch t := v.(type) {
-	case map[string]any:
-		t["_truncated"] = mark
-		return t, true
-	case []any:
-		return append(t, mark), true
-	}
-	return nil, false
-}
-
-// toolOutRef names the dump the way the caller can actually reach it: the
-// on-disk path is useless to an HTTP client, while /tool-out answers under the
-// same guard as /mcp. The token is the per-dump secret the reader proves; the
-// key alone is not enough. Over HTTP the marker must be absolute: the endpoint
-// is served by this process on its own port, and a relative address resolved
+// toolOutRef is kept for compatibility with tests; production truncation
+// builds markers and metadata through locateToolOut/marker/toolOutURL. It
+// still names the dump the way the caller can actually reach it: the on-disk
+// path is useless to an HTTP client, while /tool-out answers under the same
+// guard as /mcp. The token is the per-dump secret the reader proves; the key
+// alone is not enough. Over HTTP the URL must be absolute: the endpoint is
+// served by this process on its own port, and a relative address resolved
 // against the panel origin lands on another listener. The external base comes
 // from the config when it is set; on a wildcard bind it is empty, and then the
 // Host of the request that carried the call is the one address the client has
@@ -369,6 +566,10 @@ func (m *Manager) toolOutRef(ctx context.Context, path, token string) string {
 		// прежде чем прочитать выгрузку.
 		return path + "?t=" + token
 	}
+	return m.toolOutURL(ctx, path, token)
+}
+
+func (m *Manager) toolOutURL(ctx context.Context, path, token string) string {
 	name := strings.TrimSuffix(filepath.Base(path), ".txt")
 	// Панель кладёт id набора в каждую выгрузку: прокси на общем origin
 	// (MCPRIG_PUBLIC_URL без порта) различает наборы по пути. Ручной serve
@@ -389,19 +590,31 @@ func (m *Manager) toolOutRef(ctx context.Context, path, token string) string {
 	return ref
 }
 
+// truncatedValue unpacks a capped result for invoke_many (candidate for a
+// shared F4 unpack): a surviving structured object is the value itself, a
+// single text item is its string, anything else is the CallToolResult, which
+// serializes as a JSON object with content/meta/isError on the wire.
+func truncatedValue(cut *mcp.CallToolResult) any {
+	if cut.StructuredContent != nil {
+		return cut.StructuredContent
+	}
+	if len(cut.Content) == 1 {
+		if t, ok := cut.Content[0].(*mcp.TextContent); ok {
+			return t.Text
+		}
+	}
+	return cut
+}
+
 // truncateValue applies the invoke_command cap and hands back what a caller
-// would see: the text of a single text item, anything else serialized.
+// would see: the truncated structure for a structured answer, the text of a
+// single text item, anything else as the result itself.
 func (m *Manager) truncateValue(ctx context.Context, res *mcp.CallToolResult, maxBytes int) (any, error) {
 	cut, err := m.truncateResult(ctx, res, maxBytes)
 	if err != nil {
 		return nil, err
 	}
-	if len(cut.Content) == 1 && cut.StructuredContent == nil {
-		if t, ok := cut.Content[0].(*mcp.TextContent); ok {
-			return t.Text, nil
-		}
-	}
-	return cut, nil
+	return truncatedValue(cut), nil
 }
 
 // writePayload streams what a caller would see: text items joined by a newline,
@@ -446,6 +659,7 @@ type spillWriter struct {
 	head      []byte
 	headLimit int
 	owner     string // fingerprint of the calling key, written beside the dump
+	kind      string // raw dump kind sidecar; empty for text dumps
 	token     string // per-dump secret, written beside the dump and named in the marker
 	file      *os.File
 	total     int64 // bytes offered by the source
@@ -484,7 +698,7 @@ func (w *spillWriter) ensureFile() error {
 	if w.file != nil {
 		return nil
 	}
-	f, token, err := createToolOut(w.owner)
+	f, token, err := createToolOut(w.owner, w.kind)
 	if err != nil {
 		return err
 	}
@@ -517,10 +731,11 @@ func (w *spillWriter) abort() {
 		_ = w.file.Close()
 		_ = os.Remove(w.file.Name())
 		_ = os.Remove(toolout.OwnerPath(w.file.Name()))
+		_ = os.Remove(toolout.RawPath(w.file.Name()))
 	}
 }
 
-func createToolOut(owner string) (*os.File, string, error) {
+func createToolOut(owner, kind string) (*os.File, string, error) {
 	// Токен свой у каждой выгрузки: знание имени не даёт доступа даже тому,
 	// кто держит тот же ключ, что и создатель.
 	token, err := newDumpToken()
@@ -528,6 +743,13 @@ func createToolOut(owner string) (*os.File, string, error) {
 		return nil, "", err
 	}
 	dir := toolOutDir()
+	// local_path и маркер всегда несут абсолютный путь, даже если
+	// MCPRIG_DATA_DIR задан относительным.
+	absDir, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, "", fmt.Errorf("усечение: каталог выгрузки: %w", err)
+	}
+	dir = absDir
 	// EnsureDir не следует симлинку и чинит права только у своего каталога.
 	if err := toolout.EnsureDir(dir); err != nil {
 		return nil, "", fmt.Errorf("усечение: каталог выгрузки: %w", err)
@@ -541,14 +763,35 @@ func createToolOut(owner string) (*os.File, string, error) {
 	if err != nil {
 		return nil, "", fmt.Errorf("усечение: запись полного ответа: %w", err)
 	}
-	// Владелец пишется до тела: без него выгрузка не отдаётся никому, и
-	// недописанная пара не должна остаться на диске.
+	if kind != "" {
+		// O_EXCL и до .owner: тип дампа не должен пережить недописанную пару,
+		// а .owner — точка публикации, поэтому пишется последним.
+		kf, err := os.OpenFile(toolout.RawPath(path), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if err != nil {
+			_ = f.Close()
+			_ = os.Remove(path)
+			return nil, "", fmt.Errorf("усечение: тип выгрузки: %w", err)
+		}
+		_, kerr := kf.WriteString(kind + "\n")
+		if cerr := kf.Close(); kerr == nil {
+			kerr = cerr
+		}
+		if kerr != nil {
+			_ = f.Close()
+			_ = os.Remove(path)
+			_ = os.Remove(toolout.RawPath(path))
+			return nil, "", fmt.Errorf("усечение: тип выгрузки: %w", kerr)
+		}
+	}
+	// Владелец пишется до тела и последним из sidecar'ов: без него выгрузка не
+	// отдаётся никому, и недописанная пара не должна остаться на диске.
 	// O_EXCL: os.WriteFile пошёл бы по символической ссылке, подложенной в
 	// каталог выгрузок, и обнулил бы чужой файл.
 	of, err := os.OpenFile(toolout.OwnerPath(path), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		_ = f.Close()
 		_ = os.Remove(path)
+		_ = os.Remove(toolout.RawPath(path))
 		return nil, "", fmt.Errorf("усечение: владелец выгрузки: %w", err)
 	}
 	_, werr := of.WriteString(owner + " " + token + "\n")
@@ -558,6 +801,8 @@ func createToolOut(owner string) (*os.File, string, error) {
 	if werr != nil {
 		_ = f.Close()
 		_ = os.Remove(path)
+		_ = os.Remove(toolout.OwnerPath(path))
+		_ = os.Remove(toolout.RawPath(path))
 		return nil, "", fmt.Errorf("усечение: владелец выгрузки: %w", werr)
 	}
 	return f, token, nil

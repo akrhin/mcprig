@@ -404,43 +404,78 @@ func TestSetConfigIsOwnerOnly(t *testing.T) {
 }
 
 // Отзыв последнего действующего ключа останавливает набор и говорит об этом в
-// ответе; отзыв одного из нескольких набор не трогает.
+// ответе; отзыв одного из нескольких набор не трогает, если новый список
+// ключей доставлен (POSIX reload). Там, где reload без перезапуска не
+// поддерживается (Windows/SIGHUP), список не доставлен — набор обязан
+// остановиться, чтобы отозванный ключ не продолжил работать.
 func TestLastKeyRevokeStopsSet(t *testing.T) {
+	testLastKeyRevokeStopsSet(t, reloadUnsupportedReason() != "")
+}
+
+// Симулирует Windows-ветку на любой ОС через шов reloadUnsupportedReason.
+func TestLastKeyRevokeStopsSetReloadUnsupported(t *testing.T) {
+	prev := reloadUnsupportedReason
+	reloadUnsupportedReason = func() string {
+		return "перезагрузка без перезапуска не поддерживается на Windows — перезапустите набор"
+	}
+	t.Cleanup(func() { reloadUnsupportedReason = prev })
+	testLastKeyRevokeStopsSet(t, true)
+}
+
+func testLastKeyRevokeStopsSet(t *testing.T, reloadUnsupported bool) {
+	t.Helper()
 	e := newEnv(t, AuthOptions{Off: true})
 	e.addServer(t, "a")
 	id := e.addSet(t, "s", "a")
 	status(t, e.do(t, http.MethodPost, "/api/sets/"+id+"/start", nil), http.StatusOK)
 
-	w := e.do(t, http.MethodPost, "/api/sets/"+id+"/keys", map[string]any{"label": "ci"})
-	status(t, w, http.StatusOK)
-	second := decode[struct {
-		Key struct {
-			ID string `json:"id"`
-		} `json:"key"`
-	}](t, w).Key.ID
+	second := issueExtraKey(t, e, id)
+	remaining, revoked := activeKeyTokens(t, e.m.store.Set(id), second)
 
-	w = e.do(t, http.MethodDelete, "/api/sets/"+id+"/keys/"+second, nil)
-	status(t, w, http.StatusOK)
+	w := e.do(t, http.MethodDelete, "/api/sets/"+id+"/keys/"+second, nil)
+	p6RequireCodeNoBody(t, w, http.StatusOK)
 	got := decode[struct {
-		Stopped    bool `json:"stopped"`
-		ActiveKeys int  `json:"activeKeys"`
+		Stopped     bool   `json:"stopped"`
+		ActiveKeys  int    `json:"activeKeys"`
+		ReloadError string `json:"reloadError"`
 	}](t, w)
-	if got.Stopped || got.ActiveKeys != 1 {
-		t.Fatalf("отзыв одного из двух ключей: stopped=%v activeKeys=%d", got.Stopped, got.ActiveKeys)
-	}
-	if !e.m.rt.status(e.m.store.Set(id)).Running {
-		t.Fatal("набор остановлен, хотя действующий ключ остался")
+	if reloadUnsupported {
+		if !got.Stopped || got.ActiveKeys != 1 || got.ReloadError == "" {
+			t.Fatalf("отзыв одного из двух ключей без reload: stopped=%v activeKeys=%d reloadError=%v", got.Stopped, got.ActiveKeys, got.ReloadError != "")
+		}
+		current := e.m.store.Set(id)
+		if e.m.rt.status(current).Running {
+			t.Fatal("набор работает, хотя новый список ключей не доставлен")
+		}
+		if !serverJSONHas(t, e, id, remaining) || serverJSONHas(t, e, id, revoked) {
+			t.Fatal("servers.json на диске не содержит оставшийся ключ без отозванного")
+		}
+		active := registry.ActiveTokens(current.Keys)
+		if len(active) != 1 || active[0] != remaining {
+			t.Fatalf("активных ключей в реестре = %d, ожидался один оставшийся", len(active))
+		}
+	} else {
+		if got.Stopped || got.ActiveKeys != 1 {
+			t.Fatalf("отзыв одного из двух ключей: stopped=%v activeKeys=%d", got.Stopped, got.ActiveKeys)
+		}
+		if got.ReloadError != "" {
+			t.Fatalf("отзыв одного из двух ключей: неожиданный reloadError=%v", got.ReloadError != "")
+		}
+		if !e.m.rt.status(e.m.store.Set(id)).Running {
+			t.Fatal("набор остановлен, хотя действующий ключ остался")
+		}
 	}
 
 	last := e.m.store.Set(id).Keys[0].ID
 	w = e.do(t, http.MethodDelete, "/api/sets/"+id+"/keys/"+last, nil)
-	status(t, w, http.StatusOK)
+	p6RequireCodeNoBody(t, w, http.StatusOK)
 	got = decode[struct {
-		Stopped    bool `json:"stopped"`
-		ActiveKeys int  `json:"activeKeys"`
+		Stopped     bool   `json:"stopped"`
+		ActiveKeys  int    `json:"activeKeys"`
+		ReloadError string `json:"reloadError"`
 	}](t, w)
 	if !got.Stopped || got.ActiveKeys != 0 {
-		t.Fatalf("отзыв последнего ключа: stopped=%v activeKeys=%d: %s", got.Stopped, got.ActiveKeys, w.Body.String())
+		t.Fatalf("отзыв последнего ключа: stopped=%v activeKeys=%d", got.Stopped, got.ActiveKeys)
 	}
 	if e.m.rt.status(e.m.store.Set(id)).Running {
 		t.Fatal("набор работает без активного ключа")

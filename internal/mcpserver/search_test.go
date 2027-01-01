@@ -404,7 +404,7 @@ func warmDense(t *testing.T, m *Manager, query string) {
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		m.searchVecs.mu.Lock()
-		done := m.searchVecs.warming == ""
+		done := len(m.searchVecs.warming) == 0
 		m.searchVecs.mu.Unlock()
 		if done {
 			return
@@ -837,9 +837,9 @@ func TestEmbedCallRefusesBadIndexes(t *testing.T) {
 				_, _ = io.WriteString(w, tc.data)
 			}))
 			t.Cleanup(srv.Close)
-			vecs, reason, retry := embedCall(context.Background(), srv.URL, "m", []string{"a", "b"})
-			if vecs != nil || retry || !strings.Contains(reason, "индекс") {
-				t.Fatalf("%s: ожидался отказ по индексу, got vecs=%v reason=%q retry=%v", tc.name, vecs, reason, retry)
+			vecs, reason, retry, timedOut := embedCall(context.Background(), srv.URL, "m", []string{"a", "b"})
+			if vecs != nil || retry || timedOut || !strings.Contains(reason, "индекс") {
+				t.Fatalf("%s: ожидался отказ по индексу, got vecs=%v reason=%q retry=%v timedOut=%v", tc.name, vecs, reason, retry, timedOut)
 			}
 		})
 	}
@@ -933,7 +933,11 @@ func TestBodyBytesKeepsUncompressedBodyUnderGzipHeader(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
-	if got := string(bodyBytes(resp)); !strings.Contains(got, `"embedding"`) {
+	got, err := bodyBytes(resp)
+	if err != nil {
+		t.Fatalf("bodyBytes: %v", err)
+	}
+	if got := string(got); !strings.Contains(got, `"embedding"`) {
 		t.Fatalf("тело без gzip под заголовком gzip: got %q", got)
 	}
 }
@@ -1203,8 +1207,8 @@ func TestMergePoolFusesByRank(t *testing.T) {
 	if len(got) != 3 || got[0].CommandName != "b" || got[1].CommandName != "a" || got[2].CommandName != "c" {
 		t.Fatalf("RRF order must be b, a, c, got %+v", got)
 	}
-	if got[0].ScoreKind != "cosine" || got[0].ScoreRaw != 0.8 {
-		t.Fatalf("the kept hit keeps its scale: %q / %v", got[0].ScoreKind, got[0].ScoreRaw)
+	if got[0].ScoreKind != "rrf" || got[0].ScoreRaw != 0.8 {
+		t.Fatalf("fused score is RRF and keeps the raw scale: %q / %v", got[0].ScoreKind, got[0].ScoreRaw)
 	}
 	if got[0].Score <= got[1].Score || got[1].Score <= got[2].Score {
 		t.Fatalf("scores must be the fused ranks, got %v %v %v", got[0].Score, got[1].Score, got[2].Score)

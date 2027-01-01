@@ -370,9 +370,10 @@ func TestInvokeCommandDumpMasksNestedStructuredSecret(t *testing.T) {
 	t.Cleanup(func() { toolOutDir = orig })
 	cs := clientFor(t, m.Server())
 
-	// 64 байта гарантируют выгрузку: ответ заведомо длиннее.
+	// Компактный structuredContent после маски длиннее 32 байт — выгрузка
+	// создаётся по новой метрике размера.
 	res := call(t, cs, "invoke_command", map[string]any{
-		"server": "leaky", "command_name": "leak", "maxBytes": 64,
+		"server": "leaky", "command_name": "leak", "maxBytes": 32,
 	})
 	raw, err := json.Marshal(res)
 	if err != nil {
@@ -399,6 +400,25 @@ func TestInvokeCommandDumpMasksNestedStructuredSecret(t *testing.T) {
 		if !strings.Contains(string(data), "***") {
 			t.Errorf("в выгрузке %s нет маски", e.Name())
 		}
+	}
+
+	// Второй вызов с лимитом 512: голова/ответ содержат маску в явном виде,
+	// поэтому проверка маски в ответе не вакуумна (при pass-through тоже).
+	res2 := call(t, cs, "invoke_command", map[string]any{
+		"server": "leaky", "command_name": "leak", "maxBytes": 512,
+	})
+	raw2, err := json.Marshal(res2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw2), secret) {
+		t.Fatalf("секрет утёк во второй ответ: %s", raw2)
+	}
+	if text2 := resultText(t, res2); !strings.Contains(text2, "***") || strings.Contains(text2, secret) {
+		t.Fatalf("во втором ответе нет маски: %q", text2)
+	}
+	if !strings.Contains(string(raw2), "***") {
+		t.Fatalf("во втором ответе нет маски в JSON: %s", raw2)
 	}
 }
 

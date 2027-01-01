@@ -110,6 +110,18 @@ every pull request and a weekly cron for `go` and `javascript-typescript` with
 owner or maintainer updates bases, actions and toolchain, reviews Go and Docker
 Dependabot pull requests and ships them through the release process.
 
+## Tool-out dumps
+
+Truncated answers live under `<state>/sets/<id>/tool-out/` (or `<state>/tool-out/`
+for a manual `serve`/stdio): `<16 hex>.txt` (`0600`), `<16 hex>.owner` (`0600`,
+caller fingerprint and dump token), and for a full raw `CallToolResult` dump
+(mixed spill or raw fallback) a `<16 hex>.raw` sidecar (`0600`) containing
+`call_tool_result_v1`; text spills have no `.raw`. HTTP `GET /tool-out/<name>`
+exposes that kind as `X-Mcprig-Dump-Kind: call_tool_result_v1`, and nested
+restore reads the sidecar or header instead of any field in the body. Sweep
+removes `.raw` with its dump and sweeps orphan `.raw` files; `Usage` ignores
+them. Never put dump type in user JSON.
+
 ## Release operations and post-release
 
 Follow [release.md](release.md) and [versioning.md](../versioning.md); this page
