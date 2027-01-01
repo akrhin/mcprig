@@ -9,6 +9,8 @@ and https://semver.org/.
 
 ## [Unreleased]
 
+## [0.11.0] - 2027-01-01
+
 ### Added
 
 - `search` gains `query_embed_timeout` and `rerank_timeout` (Go durations, default `4s` each; absent, empty or `0s` use `4s`, malformed or
@@ -2961,7 +2963,8 @@ below. What each build contains and how to choose:
 - Docker images (slim and full), Gitea Actions release with goreleaser and
   govulncheck, Go 1.27.3.
 
-[Unreleased]: https://github.com/akrhin/mcprig/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/akrhin/mcprig/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/akrhin/mcprig/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/akrhin/mcprig/compare/v0.9.7...v0.10.0
 [0.9.7]: https://github.com/akrhin/mcprig/compare/v0.9.6...v0.9.7
 [0.9.6]: https://github.com/akrhin/mcprig/compare/v0.9.5...v0.9.6

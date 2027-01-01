@@ -11,6 +11,8 @@
 
 ## [Unreleased]
 
+## [0.11.0] - 2027-01-01
+
 ### Добавлено
 
 - В `search` появились `query_embed_timeout` и `rerank_timeout` (длительности Go, по умолчанию `4s` каждая; отсутствие, пустое значение или
@@ -2961,7 +2963,8 @@
 - Образы Docker (slim и full), релиз Gitea Actions с goreleaser и govulncheck,
   Go 1.27.3.
 
-[Unreleased]: https://github.com/akrhin/mcprig/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/akrhin/mcprig/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/akrhin/mcprig/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/akrhin/mcprig/compare/v0.9.7...v0.10.0
 [0.9.7]: https://github.com/akrhin/mcprig/compare/v0.9.6...v0.9.7
 [0.9.6]: https://github.com/akrhin/mcprig/compare/v0.9.5...v0.9.6
