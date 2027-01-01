@@ -26,7 +26,7 @@ or lists.
 
 ## Support policy
 
-Only the latest release gets fixes; at the moment that is 0.9.x
+Only the latest release gets fixes; at the moment that is 0.11.x
 ([SECURITY.md](../../../SECURITY.md)). The `latest` and `latest-full` image tags
 follow the latest release. One maintainer runs support, with no SLA.
 

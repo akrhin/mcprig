@@ -280,7 +280,7 @@ theme of 3–20 items and at most 120 non-empty lines; or the owner explicitly
 calls for it. Hard cap: 30 items or 200 non-empty lines in a released section —
 split the release past either. Once `release/X.Y.Z` is cut the scope is frozen:
 only release-blocking fixes enter; everything else stays in Unreleased. Old
-sections are never rewritten: 0.9.7 and older are frozen, the policy applies
+sections are never rewritten: published sections are frozen, the policy applies
 forward. Bump derivation and changelog rules: [versioning.md](../versioning.md).
 
 ## Image scan gate
