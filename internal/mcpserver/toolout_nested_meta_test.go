@@ -446,7 +446,7 @@ func TestNestedSpillMetaEnvelope(t *testing.T) {
 	if err != nil {
 		t.Fatalf("truncateResult: %v", err)
 	}
-	env := m.envelopeResult("inner", "cmd", time.Now(), out, nil)
+	env := m.envelopeResult("inner", "cmd", time.Now(), out)
 	if env == nil {
 		t.Fatal("envelopeResult returned nil")
 	}

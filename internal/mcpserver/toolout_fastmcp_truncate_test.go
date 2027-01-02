@@ -811,7 +811,7 @@ func TestTextCutMetaExposesSpillPointer(t *testing.T) {
 		t.Fatalf("Meta оригинала мутирована: %#v", res.Meta)
 	}
 
-	envRes := m.envelopeResult("s", "big-text", time.Now(), out, nil)
+	envRes := m.envelopeResult("s", "big-text", time.Now(), out)
 	if envRes == nil {
 		t.Fatal("envelopeResult вернул nil")
 	}
@@ -1351,7 +1351,7 @@ func TestEnvelopeDataMultiKeyResultStaysMap(t *testing.T) {
 		Content:           []mcp.Content{&mcp.TextContent{Text: "обычный текст"}},
 		StructuredContent: sc,
 	}
-	envRes := m.envelopeResult("s", "multi", time.Now(), res, nil)
+	envRes := m.envelopeResult("s", "multi", time.Now(), res)
 	if envRes == nil {
 		t.Fatal("envelopeResult вернул nil")
 	}

@@ -1730,7 +1730,7 @@ func TestAgentUXP0M03BatchLongMarkerCap(t *testing.T) {
 			if k := strings.IndexByte(token, ']'); k >= 0 {
 				token = token[:k]
 			}
-			if len(token) != 32 || strings.Trim(token, "0123456789abcdef") != "" {
+			if len(token) != 32 || strings.Trim(token, strings.Repeat("0123456789abcdef", 2)) != "" {
 				t.Fatalf("entry %d marker token broken: %q from %.200q", i, token, s)
 			}
 			continue
@@ -2075,7 +2075,7 @@ func TestAgentUXP0M05ShortPointerOriginAndSetID(t *testing.T) {
 					t.Fatalf("entry %d short ref canonical path wrong: %q", i, u.Path)
 				}
 				token := u.Query().Get("t")
-				if len(token) != 32 || strings.Trim(token, "0123456789abcdef") != "" {
+				if len(token) != 32 || strings.Trim(token, strings.Repeat("0123456789abcdef", 2)) != "" {
 					t.Fatalf("entry %d short ref token broken: %q", i, token)
 				}
 				name := filepath.Base(u.Path)

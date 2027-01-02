@@ -55,8 +55,8 @@ type invokeStages struct {
 // upstream_ms, text, data and truncated, plus error on failure and tool_out
 // when the answer was truncated. IsError and meta of the original result are
 // preserved. Nothing to wrap for a nil result.
-func (m *Manager) envelopeResult(server, command string, start time.Time, res *mcp.CallToolResult, callErr error) *mcp.CallToolResult {
-	return m.envelopeResultOriginal(server, command, start, res, res, callErr)
+func (m *Manager) envelopeResult(server, command string, start time.Time, res *mcp.CallToolResult) *mcp.CallToolResult {
+	return m.envelopeResultOriginal(server, command, start, res, res)
 }
 
 // envelopeResultOriginal is envelopeResult with the original pre-trim result:
@@ -64,8 +64,8 @@ func (m *Manager) envelopeResult(server, command string, start time.Time, res *m
 // many the upstream returned), while only the blocks still present in res go
 // beside the envelope on the wire; a dropped block stays in the dump/pointer.
 // text/data/truncated describe the result that is returned.
-func (m *Manager) envelopeResultOriginal(server, command string, start time.Time, res, original *mcp.CallToolResult, callErr error) *mcp.CallToolResult {
-	return m.envelopeResultStages(server, command, start, invokeStages{}, res, original, callErr)
+func (m *Manager) envelopeResultOriginal(server, command string, start time.Time, res, original *mcp.CallToolResult) *mcp.CallToolResult {
+	return m.envelopeResultStages(server, command, start, invokeStages{}, res, original, nil)
 }
 
 // envelopeResultStages is envelopeResultOriginal with the stage timings of

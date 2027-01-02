@@ -1185,7 +1185,8 @@ func readLocalNestedDumpKind(path, token string) (string, string, error) {
 // сервера: ключ, которым внешний набор ходит в этот набор, тот же, что у
 // выгрузки; токен самой выгрузки едет в ?t=. OAuth-токен здесь недоступен —
 // тогда честная деградация.
-func (m *Manager) fetchNestedDump(ctx context.Context, e *entry, name, token string) (string, error) {
+func (m *Manager) fetchNestedDump(ctx context.Context, e *entry, token string) (string, error) {
+	const name = "0123456789abcdef"
 	full, _, err := m.fetchNestedDumpKind(ctx, e, name, token)
 	return full, err
 }

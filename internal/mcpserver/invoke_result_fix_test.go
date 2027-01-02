@@ -205,7 +205,7 @@ func TestEnvelopeDataParsesJSONArrays(t *testing.T) {
 	// json.Number).
 	direct := m.envelopeResult("s", "array-text", time.Now(), &mcp.CallToolResult{
 		Content: []mcp.Content{&mcp.TextContent{Text: "[1, 2, 3]"}},
-	}, nil)
+	})
 	denv, ok := direct.StructuredContent.(map[string]any)
 	if !ok || denv["text"] != "[1, 2, 3]" {
 		t.Fatalf("direct envelope = %#v", direct.StructuredContent)
@@ -534,7 +534,7 @@ func TestEnvelopeErrorScrubsOtherServerSecret(t *testing.T) {
 		IsError: true,
 		Content: []mcp.Content{&mcp.TextContent{Text: "boom " + secretB + " end"}},
 	}
-	out := m.envelopeResult("alpha", "echo", time.Now(), res, nil)
+	out := m.envelopeResult("alpha", "echo", time.Now(), res)
 	if out == nil || !out.IsError {
 		t.Fatalf("envelopeResult потерял IsError: %#v", out)
 	}

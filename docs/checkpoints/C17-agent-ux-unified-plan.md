@@ -1,20 +1,23 @@
 # C17 — Единый план агентского UX: P0/P1 реализованы
 
-- **Дата:** 2027-01-01
+- **Дата:** 2027-01-01; финальная приёмка — 2027-01-02.
 - **Этап:** ветка `fix/agent-ux-unified-plan` от `gh/dev` `d0d62b4`
-  (merge PR #166, P7 `fix/p6-residual-hardening`); HEAD == `d0d62b4` —
-  коммита и PR ещё нет, PR пойдёт в `gh/dev`. Релиз не выполняется;
-  `master`, теги, хост-конфиг и хост-скиллы не трогаются.
+  (merge PR #166, P7 `fix/p6-residual-hardening`); HEAD `bebc465`
+  (+ последующий фикс-коммит по CI после ревью), PR
+  [#169](https://github.com/akrhin/mcprig/pull/169) открыт в `gh/dev`.
+  Релиз не выполняется; `master`, теги, хост-конфиг и хост-скиллы не
+  трогаются.
 - **Статус:** P0 (M-01/M-02/M-03) и P1-pointer (M-04/M-05/M-09/M-07 п.4)
   реализованы в рабочем дереве; M-06/M-07/M-10/M-11 реализованы, M-12 —
   разгрузка не выполнена, контракт синхронизирован; фаза Docs-final (ADR
   [0021](../decisions/0021-agent-ux-unified-plan.md),
-  `docs/CURRENT-GOAL.md`, этот файл) завершена. Focused/package-прогоны и
-  финальные ворота Docs-final (validator на итоговом дереве) — PASS;
-  полный `gate.sh`/`--full` после P1 не запускался, живая приёмка PLAN §5 —
-  впереди (см. «Финальные ворота Docs-final»). Повторные ревью
-  arbiter/proctor/paladin (2027-01-02) дали CHANGES REQUIRED; правки по ним
-  внесены в код, тесты и документацию (см. «Повторные ревью» ниже).
+  `docs/CURRENT-GOAL.md`, этот файл) завершена; финальные ворота
+  Docs-final (validator на итоговом дереве) — PASS. Финальная приёмка
+  2027-01-02 (оркестратор) — PASS: `bash scripts/gate.sh` — GATE OK EXIT=0,
+  `bash scripts/gate.sh --full` — GATE OK (full) EXIT=0, живая приёмка
+  PLAN §5 на бинаре из `bebc465` — PASS, финальные ревью — arbiter APPROVE
+  WITH MINOR, proctor APPROVE WITH MINOR/ADEQUATE, paladin APPROVE;
+  подробности — в разделе «Финальная приёмка» ниже.
 - **Провенанс:** цель и ограничения — `human-set`; единый план и решения —
   `agent-proposed` ([PLAN.md](../history/audits/2027-01-01-agent-ux-unified/PLAN.md)
   §2/§5, ревью
@@ -33,6 +36,26 @@
   предыдущие — [0020](../decisions/0020-p6-r4-rework.md),
   [C16](C16-acceptance-fixes-0.10.0.md); текущий этап —
   [CURRENT-GOAL](../CURRENT-GOAL.md).
+
+## Финальная приёмка (2027-01-02)
+
+- **Ворота (оркестратор):** `bash scripts/gate.sh` — GATE OK EXIT=0;
+  `bash scripts/gate.sh --full` — GATE OK (full) EXIT=0; axe-core@4.14.1
+  через временный `NODE_PATH`, песочница/панель 45/45, GUI 27/27,
+  contract-e2e, deploy-matrix, IMAGE SMOKE OK.
+- **Живая приёмка PLAN §5 на бинаре из `bebc465` — PASS:** initialize; MCP
+  без токена 401; tools/list 10; list_commands; envelope+tool_out;
+  GET /tool-out с Bearer+t 200, без Authorization 401, без t отказ;
+  maxBytes 100 отказ; preflight unknown key отказ; invoke_many >1 MiB —
+  валидный JSON-массив с 2 ok; skills resource read 13461 Б;
+  read_resource meta-tool; list_resources hint.
+- **Финальные ревью:** arbiter APPROVE WITH MINOR, proctor APPROVE WITH
+  MINOR/ADEQUATE, paladin APPROVE.
+- **PR:** [#169](https://github.com/akrhin/mcprig/pull/169) открыт в
+  `gh/dev`; CI после фикс-коммита (lint/secrets), мерж, версия, тег и
+  релиз — за владельцем.
+- **Остатки:** M-12 (разгрузка скилла) и внешние/апстрим §3 (M-08) — вне
+  текущего объёма; релиз, тег и версия — только по слову владельца.
 
 ## Capability
 
@@ -176,7 +199,8 @@ validator; это не финальные ворота Docs-final):
 обнаружение скиллов и ранжирование поиска, tool-out через
 `internal/httplisten`. Чего они НЕ проверяют: живые апстрим-серверы,
 установленную сборку, панель/контракт-e2e/sandbox/deploy-matrix, полный
-`gate.sh --full`, CI после пуша.
+`gate.sh --full`, CI после пуша — это покрыто финальной приёмкой
+2027-01-02 (см. «Финальная приёмка») и CI PR #169 после фикс-коммита.
 
 ### Финальные ворота Docs-final
 
@@ -215,8 +239,9 @@ changed, 2748 insertions(+), 1059 deletions(-)`; `go test` → `PASS`,
 `status-before.txt`/`status-after.txt`, `head.txt`. Цифры выше (2756
 insertions, 40.227s) — актуальные для финального дерева.
 
-`bash scripts/gate.sh` и `bash scripts/gate.sh --full` не запускались —
-остаются непроверенными (см. «Не проверено / открытое»). Старые логи
+На момент Docs-final `bash scripts/gate.sh` и `bash scripts/gate.sh --full`
+не запускались; финальная приёмка 2027-01-02 — GATE OK и GATE OK (full),
+EXIT=0 (см. «Финальная приёмка»). Старые логи
 (`validator-p1-focused.log`, `validator-p1-full.log`,
 `validator-p1-auth.log`, `m07_final_test.log`) — промежуточные, не
 финальные.
@@ -226,24 +251,25 @@ insertions, 40.227s) — актуальные для финального дер
 1. Просмотреть diff рабочего дерева (`git status --short`, `git diff`) и
    ADR [0021](../decisions/0021-agent-ux-unified-plan.md): реализация P0/P1,
    M-06/M-07/M-10/M-11, частичная M-12, состав документов.
-2. Запустить `bash scripts/gate.sh --full` и живой сценарий PLAN §5 на
-   установленной dev-сборке (финальные docs-ворота уже пройдены, см.
-   выше): screenshot+`maxBytes`/
-   `envelope`, nested `text+image` без `structuredContent`, батч >1 MiB,
-   enum/неизвестный ключ, скиллы из мета-клиента, tool-out без ФС/с Bearer.
-3. Создать PR в `gh/dev`, дождаться CI и ревью; подтвердить, что `master`,
-   теги и релиз не затронуты.
+2. Сверить результаты финальной приёмки (2027-01-02): `bash scripts/gate.sh`
+   и `bash scripts/gate.sh --full` — EXIT=0, живой сценарий PLAN §5 на
+   бинаре из `bebc465` — PASS (см. «Финальная приёмка»).
+3. PR #169 открыт в `gh/dev`; дождаться зелёного CI после фикс-коммита и
+   мержа; подтвердить, что `master`, теги и релиз не затронуты.
 4. Отдельной сессией после reload — хост-скиллы и
    `~/.config/opencode/AGENTS.md` (UPSTREAM-NOTES); решения владельца из
    PLAN §7.
 
 ## Не проверено / открытое
 
-- Полный `gate.sh`/`--full` после P1 не запускался; есть focused/package-
-  прогоны и финальные ворота Docs-final (таблицы выше).
-- Коммита и PR ещё нет: HEAD == `gh/dev` `d0d62b4`; PR в `gh/dev`, CI после
-  пуша; мерж, версия, тег, релиз — за владельцем.
-- Живая приёмка PLAN §5 на установленной сборке не выполнялась.
+- Финальная приёмка 2027-01-02 (оркестратор): `bash scripts/gate.sh` —
+  GATE OK EXIT=0; `bash scripts/gate.sh --full` — GATE OK (full) EXIT=0;
+  живой сценарий PLAN §5 на бинаре из `bebc465` — PASS (см. «Финальная
+  приёмка»).
+- PR #169 открыт в `gh/dev`; HEAD `bebc465` (+ последующий фикс-коммит по
+  CI после ревью); CI после фикс-коммита; мерж, версия, тег, релиз — за
+  владельцем.
+- Живая приёмка PLAN §5 выполнена 2027-01-02 на бинаре из `bebc465` — PASS.
 - Решения владельца PLAN §7: MCP-инструмент чтения дампа (M-05; сейчас
   только указатель и Bearer), контракт `invoke_many` (M-03) в
   MINOR/PATCH, manifest-инструмент скиллов (M-06). Строгий режим

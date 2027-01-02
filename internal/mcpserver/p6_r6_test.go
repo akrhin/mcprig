@@ -318,7 +318,7 @@ func TestP6R6MixedAttachmentCutAndDump(t *testing.T) {
 	}
 
 	// Envelope keeps the attachment and counts it (B2).
-	envRes := (&Manager{}).envelopeResult("alpha", "big", time.Now(), out, nil)
+	envRes := (&Manager{}).envelopeResult("alpha", "big", time.Now(), out)
 	env, _ := envRes.StructuredContent.(map[string]any)
 	if env["non_text_blocks"] != 1 || env["truncated"] != true {
 		t.Fatalf("envelope lost mixed attachment: non_text_blocks=%v truncated=%v", env["non_text_blocks"], env["truncated"])
@@ -388,7 +388,7 @@ func TestP6R6EnvelopeScrubsNonTextBlocks(t *testing.T) {
 		MIMEType: "text/plain", Meta: mcp.Meta{"auth": secret},
 	}
 	res := &mcp.CallToolResult{Content: []mcp.Content{img, link}}
-	out := m.envelopeResult("alpha", "big", time.Now(), res, nil)
+	out := m.envelopeResult("alpha", "big", time.Now(), res)
 	env, _ := out.StructuredContent.(map[string]any)
 	if env["non_text_blocks"] != 2 {
 		t.Fatalf("non_text_blocks = %v, want 2", env["non_text_blocks"])

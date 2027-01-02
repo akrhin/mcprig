@@ -1604,7 +1604,7 @@ func TestFetchNestedDumpConnectFailureNeutral(t *testing.T) {
 	const name = "0123456789abcdef"
 	const token = "3c7e9a1b5d2f4e6a8c0b1d3f5a7e9c2d"
 	e := newEntry(&config.Server{Name: "inner", Transport: config.TransportHTTP, URL: baseURL, Enabled: true})
-	_, err := (&Manager{}).fetchNestedDump(context.Background(), e, name, token)
+	_, err := (&Manager{}).fetchNestedDump(context.Background(), e, token)
 	if err == nil {
 		t.Fatal("expected connect failure")
 	}

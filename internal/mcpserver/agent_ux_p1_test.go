@@ -1230,8 +1230,7 @@ func TestAgentUXP1M09EnvelopeStages(t *testing.T) {
 		t.Fatalf("slow envelope: %s", resultText(t, res))
 	}
 	env := envelopeOf(t, res)
-	var stageVal func(string) int
-	stageVal = func(key string) int {
+	stageVal := func(key string) int {
 		t.Helper()
 		v, ok := env[key]
 		if !ok {

@@ -1,28 +1,30 @@
 # Текущий этап
 
-**Статус (2027-01-01):** ветка `fix/agent-ux-unified-plan` от `gh/dev`
-`d0d62b4` (merge PR #166, P7 `fix/p6-residual-hardening`); HEAD ==
-`d0d62b4` — коммита и PR ещё нет, PR пойдёт в `gh/dev`. Этап — единый
-план агентского UX по PLAN §2/§5: P0 (M-01/M-02/M-03) и P1-pointer
-(M-04/M-05/M-09/M-07 п.4) реализованы в рабочем дереве; ранее
-M-06/M-07/M-10/M-11 реализованы, M-12 — разгрузка не выполнена, контракт синхронизирован; фаза Docs-final (ADR
+**Статус (2027-01-02):** ветка `fix/agent-ux-unified-plan` от `gh/dev`
+`d0d62b4` (merge PR #166, P7 `fix/p6-residual-hardening`); коммит
+`bebc465` (+ последующий фикс-коммит по CI после ревью), PR
+[#169](https://github.com/akrhin/mcprig/pull/169) открыт в `gh/dev`.
+Этап — единый план агентского UX по PLAN §2/§5: P0 (M-01/M-02/M-03) и
+P1-pointer (M-04/M-05/M-09/M-07 п.4) реализованы в рабочем дереве; ранее
+M-06/M-07/M-10/M-11 реализованы, M-12 — разгрузка не выполнена, контракт
+синхронизирован; фаза Docs-final (ADR
 [0021](decisions/0021-agent-ux-unified-plan.md),
 [C17](checkpoints/C17-agent-ux-unified-plan.md), этот файл) завершена.
-Focused/package-прогоны `internal/mcpserver`/`internal/httplisten` и
-финальные ворота Docs-final (validator на итоговом дереве) — PASS; полный
-`gate.sh`/`--full` после P1 не запускался, живая приёмка PLAN §5 — впереди.
-Повторные ревью arbiter/proctor/paladin (2027-01-02) потребовали правок —
-они внесены в код, тесты и документацию (спил после вызова сохраняет исход,
-предпроверка локального пути и всего батча, бюджет структурного обхода,
-конверт и `maxBytes`, валидация `toolOutBase`, синхронизация SKILL/док).
-Релиз не выполняется, `master`, теги, хост-конфиг и хост-скиллы не
-трогаются; подъём версии и следующий релиз — только по явному слову
-владельца.
+Финальная приёмка 2027-01-02 (оркестратор) — PASS: `bash scripts/gate.sh` —
+GATE OK EXIT=0; `bash scripts/gate.sh --full` — GATE OK (full) EXIT=0
+(axe-core@4.14.1 через временный `NODE_PATH`, песочница/панель 45/45,
+GUI 27/27, contract-e2e, deploy-matrix, IMAGE SMOKE OK); живая приёмка
+PLAN §5 на бинаре из `bebc465` — PASS; финальные ревью — arbiter APPROVE
+WITH MINOR, proctor APPROVE WITH MINOR/ADEQUATE, paladin APPROVE.
+Ограничения: M-12 (разгрузка скилла) и внешние/апстрим §3 (M-08). Релиз не
+выполняется, `master`, теги, хост-конфиг и хост-скиллы не трогаются;
+подъём версии и следующий релиз — только по явному слову владельца.
 
 ## Единый план агентского UX (2027-01-01)
 
-Ветка `fix/agent-ux-unified-plan` от `gh/dev` `d0d62b4`; коммита и PR ещё
-нет (PR — в `gh/dev`), релиз не выполняется. Источники и решения:
+Ветка `fix/agent-ux-unified-plan` от `gh/dev` `d0d62b4`; HEAD `bebc465`
+(+ последующий фикс-коммит), PR #169 открыт в `gh/dev`; релиз не
+выполняется. Источники и решения:
 
 - [PLAN.md](history/audits/2027-01-01-agent-ux-unified/PLAN.md) — единый
   реестр M-01…M-13, §3 (внешние), §5 (фазы), §7 (открытые решения);
@@ -125,12 +127,16 @@ RUN=80/PASS=80). Карты кода согласованы: `node scripts/codem
 `node scripts/codemap.mjs changes --root ./` → exit 0,
 `No changes detected.`; `node scripts/tests/codemap-test.mjs` → exit 0,
 `codemap-test: PASS`. Подробности — в
-[C17](checkpoints/C17-agent-ux-unified-plan.md). Полный `gate.sh`/`--full`
-после P1 и живой сценарий PLAN §5 на установленной сборке — ещё впереди.
+[C17](checkpoints/C17-agent-ux-unified-plan.md). Финальная приёмка
+2027-01-02 (оркестратор) — PASS: `bash scripts/gate.sh` и
+`bash scripts/gate.sh --full` — EXIT=0, живой сценарий PLAN §5 на бинаре из
+`bebc465` — PASS, ревью — arbiter APPROVE WITH MINOR, proctor APPROVE WITH
+MINOR/ADEQUATE, paladin APPROVE; подробности — в C17.
 
-Приёмка этапа: независимые ревью и CI после PR в `gh/dev`, живой сценарий
-PLAN §5 на установленной сборке, `gate.sh --full`; решение — ADR 0021,
-приёмка — C17. Релиз — только по явному слову владельца.
+Приёмка этапа: финальные ревью — APPROVE WITH MINOR/APPROVE, `gate.sh` и
+`gate.sh --full` — EXIT=0, живой сценарий PASS; PR #169 — в `gh/dev`, CI
+после фикс-коммита; решение — ADR 0021, приёмка — C17. Релиз — только по
+явному слову владельца.
 
 Не-цели этапа:
 
@@ -147,14 +153,15 @@ PLAN §5 на установленной сборке, `gate.sh --full`; реш�
 
 Открытые:
 
-- Полный `gate.sh`/`--full` после P1 и живая приёмка PLAN §5 — впереди;
-  PR, CI, ревью и мерж в `gh/dev` — за оркестратором и lead.
+- PR #169 в `gh/dev`: CI после фикс-коммита lint/secrets и мерж — за
+  оркестратором/lead.
 - Решения владельца из PLAN §7: MCP-инструмент чтения дампа (M-05),
   строгий режим неизвестных ключей (M-07 — реализован), контракт
   `invoke_many` (M-03) в MINOR/PATCH, manifest-инструмент скиллов (M-06).
-- Живая приёмка PLAN §5 на установленной сборке; остатки M-12 (тяжёлые
-  хост-скиллы, вынос в `references/`); структурный `_mcprig_truncated` и
-  `expires` в `toolOutPointer` не унифицированы (см. ADR 0021).
+- Ограничения: M-12 (разгрузка встроенного скилла, тяжёлые хост-скиллы,
+  вынос в `references/`) и внешние/апстрим §3 (M-08); структурный
+  `_mcprig_truncated` и `expires` в `toolOutPointer` не унифицированы
+  (см. ADR 0021).
 
 ## История (P6/P7 и PR #165/#166, не актуально)
 

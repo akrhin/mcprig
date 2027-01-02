@@ -2037,7 +2037,7 @@ func TestFetchNestedDumpRedactsToken(t *testing.T) {
 	defer ts.Close()
 
 	e := newEntry(&config.Server{Name: "inner", Transport: config.TransportHTTP, URL: ts.URL, Enabled: true})
-	_, err := (&Manager{}).fetchNestedDump(context.Background(), e, name, token)
+	_, err := (&Manager{}).fetchNestedDump(context.Background(), e, token)
 	if err == nil {
 		t.Fatal("ожидалась ошибка GET /tool-out")
 	}
@@ -2115,7 +2115,7 @@ func TestFetchNestedDumpRedactsTokenOnRedirect(t *testing.T) {
 	defer ts.Close()
 
 	e := newEntry(&config.Server{Name: "inner", Transport: config.TransportHTTP, URL: ts.URL, Enabled: true})
-	_, err := (&Manager{}).fetchNestedDump(context.Background(), e, name, token)
+	_, err := (&Manager{}).fetchNestedDump(context.Background(), e, token)
 	if err == nil {
 		t.Fatal("ожидалась ошибка GET /tool-out")
 	}
@@ -2161,7 +2161,7 @@ func TestFetchNestedDumpDoesNotReplayHeadersOnRedirect(t *testing.T) {
 		Name: "inner", Transport: config.TransportHTTP, URL: ts.URL, Enabled: true,
 		Headers: map[string]string{headerKey: headerVal},
 	})
-	got, err := (&Manager{}).fetchNestedDump(context.Background(), e, name, "tok")
+	got, err := (&Manager{}).fetchNestedDump(context.Background(), e, "tok")
 	if err != nil {
 		t.Fatalf("fetchNestedDump: %v", err)
 	}

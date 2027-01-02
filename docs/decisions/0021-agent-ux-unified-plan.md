@@ -2,8 +2,9 @@
 
 - **Дата:** 2027-01-01
 - **Статус:** ветка `fix/agent-ux-unified-plan` от `gh/dev` `d0d62b4`
-  (merge PR #166); HEAD == `d0d62b4`, коммита и PR ещё нет (PR — в
-  `gh/dev`). P0 (M-01/M-02/M-03), P1-pointer (M-04/M-05/M-09/M-07 п.4) и
+  (merge PR #166); HEAD `bebc465` (+ последующий фикс-коммит по CI после
+  ревью), PR [#169](https://github.com/akrhin/mcprig/pull/169) открыт в
+  `gh/dev`. P0 (M-01/M-02/M-03), P1-pointer (M-04/M-05/M-09/M-07 п.4) и
   M-06/M-07/M-10/M-11 реализованы в рабочем дереве, M-12 — частично;
   фаза Docs-final (этот ADR, [CURRENT-GOAL](../CURRENT-GOAL.md),
   [C17](../checkpoints/C17-agent-ux-unified-plan.md)) завершена; поверх неё
@@ -12,9 +13,11 @@
   ворота Docs-final пройдены validator на итоговом дереве (`docs-check.sh`,
   `git diff --check`, release-тесты, `codemap-test.mjs` и `go test -race`
   по `TestDocs|TestAgentUXP0|TestAgentUXP1|TestToolDefsTDQS` — PASS; см.
-  C17). Полный `gate.sh`/`--full` после P1 не запускался и остаётся за
-  оркестратором/владельцем. `master`, теги, релиз, хост-конфиг и
-  хост-скиллы не трогаются.
+  C17). Финальная приёмка 2027-01-02 (оркестратор): `bash scripts/gate.sh`
+  и `bash scripts/gate.sh --full` — EXIT=0; живой сценарий PLAN §5 на
+  бинаре из `bebc465` — PASS; финальные ревью — arbiter APPROVE WITH MINOR,
+  proctor APPROVE WITH MINOR/ADEQUATE, paladin APPROVE. `master`, теги,
+  релиз, хост-конфиг и хост-скиллы не трогаются.
 - **Провенанс:** цель и рамки этапа — `human-set` (постановка владельца и
   unified-плана); решения M-01…M-07, M-09, M-10 — `agent-proposed` из
   [PLAN.md](../history/audits/2027-01-01-agent-ux-unified/PLAN.md) §2/§5,
@@ -293,16 +296,20 @@
 
 ## Не проверено и остатки
 
-- Полный `bash scripts/gate.sh` и `--full` (sandbox-e2e, `panel.cjs` +
-  `gui-phase4.cjs`, contract-e2e, deploy-matrix, docker build + smoke) после
-  P1 не запускались: есть focused/package-прогоны `internal/mcpserver` и
-  `internal/httplisten` и финальные ворота Docs-final (validator, PASS;
-  см. [C17](../checkpoints/C17-agent-ux-unified-plan.md)).
-- Коммита и PR ещё нет: HEAD == `gh/dev` `d0d62b4`; PR — в `gh/dev`, CI —
-  после пуша; мерж, подъём версии, тег и релиз — за владельцем.
-- Живая приёмка PLAN §5 на установленной сборке не выполнялась (сценарий
-  screenshot+`maxBytes`/`envelope`, nested `text+image`, батч >1 MiB,
-  enum/неизвестный ключ, скиллы из мета-клиента, tool-out без ФС/с Bearer).
+- Финальная приёмка 2027-01-02: `bash scripts/gate.sh` и
+  `bash scripts/gate.sh --full` — EXIT=0 (sandbox-e2e, `panel.cjs` +
+  `gui-phase4.cjs`, contract-e2e, deploy-matrix, docker build + smoke —
+  OK); живая приёмка PLAN §5 на бинаре из `bebc465` — PASS; подробности —
+  в [C17](../checkpoints/C17-agent-ux-unified-plan.md).
+- PR [#169](https://github.com/akrhin/mcprig/pull/169) открыт в `gh/dev`;
+  HEAD `bebc465` (+ последующий фикс-коммит по CI после ревью); CI после
+  фикс-коммита; мерж, подъём версии, тег и релиз — за владельцем.
+- Живая приёмка PLAN §5 выполнена 2027-01-02 на бинаре из `bebc465` — PASS
+  (initialize; MCP без токена 401; tools/list 10; list_commands;
+  envelope+tool_out; GET /tool-out с Bearer+t 200, без Authorization 401,
+  без t отказ; maxBytes 100 отказ; preflight unknown key отказ;
+  invoke_many >1 MiB — валидный JSON-массив с 2 ok; skills resource read
+  13461 Б; read_resource meta-tool; list_resources hint).
 - Структурный `_mcprig_truncated` не унифицирован: константа
   `truncatedMarker` — `internal/mcpserver/invoke_result.go:187`, а
   структурный срез в `internal/mcpserver/toolout.go` собирает маркер

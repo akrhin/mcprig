@@ -77,11 +77,12 @@ func (m *Manager) truncateResult(ctx context.Context, res *mcp.CallToolResult, m
 	res = withoutToolOutMeta(res)
 	var out *mcp.CallToolResult
 	var err error
-	if res.StructuredContent != nil {
+	switch {
+	case res.StructuredContent != nil:
 		out, err = m.truncateStructuredResult(ctx, res, maxBytes)
-	} else if isTextOnly(res.Content) {
+	case isTextOnly(res.Content):
 		out, err = m.truncateTextResult(ctx, res, maxBytes)
-	} else {
+	default:
 		out, err = m.truncateRawResult(ctx, res, maxBytes)
 	}
 	if err != nil {
@@ -282,7 +283,7 @@ func (m *Manager) truncateStructuredResult(ctx context.Context, res *mcp.CallToo
 	var path, token string
 	var total int64
 	if mixed {
-		path, token, _, total, err = spillFullResult(ctx, res, maxBytes)
+		path, token, total, err = spillFullResult(ctx, res, maxBytes)
 	} else {
 		path, token, err = spillOverLimit(ctx, compact, maxBytes)
 	}
@@ -548,23 +549,22 @@ func structuredSkeletonSize(compact []byte, ref, localPath string) (int, bool) {
 }
 
 // spillFullResult streams the full raw response (content and structuredContent)
-// into a dump, returning the head kept for a text cut when structural cutting
-// cannot proceed. Used for mixed results so the attachment is not lost.
-func spillFullResult(ctx context.Context, res *mcp.CallToolResult, maxBytes int) (path, token string, head []byte, total int64, err error) {
+// into a dump. Used for mixed results so the attachment is not lost.
+func spillFullResult(ctx context.Context, res *mcp.CallToolResult, maxBytes int) (path, token string, total int64, err error) {
 	w := &spillWriter{headLimit: maxBytes + utf8.UTFMax, owner: dumpOwner(ctx), kind: toolout.RawDumpKind}
 	if err := writePayload(w, res); err != nil {
 		w.abort()
-		return "", "", nil, 0, err
+		return "", "", 0, err
 	}
 	if err := w.ensureFile(); err != nil {
 		w.abort()
-		return "", "", nil, 0, err
+		return "", "", 0, err
 	}
 	path = w.file.Name()
 	if err := w.finish(); err != nil {
-		return "", "", nil, 0, err
+		return "", "", 0, err
 	}
-	return path, w.token, w.head, w.total, nil
+	return path, w.token, w.total, nil
 }
 
 // contentBytes estimates what the original Content items cost in bytes: text
