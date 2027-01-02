@@ -179,7 +179,7 @@ func setToolOutBase(publicURL string) string {
 	}
 	u, err := url.Parse(publicURL)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") ||
-		u.Hostname() == "" || isUnspecifiedAddr(u.Hostname()) {
+		u.Hostname() == "" || isUnspecifiedAddr(u.Hostname()) || u.User != nil {
 		return ""
 	}
 	return u.Scheme + "://" + u.Host

@@ -86,7 +86,7 @@ func TestEnvelopeDataScrubsOtherServerSecret(t *testing.T) {
 				"password": "shortval",
 			},
 		}
-		out := m.envelopeResult("alpha", "plain-structured", time.Now(), res, nil)
+		out := m.envelopeResult("alpha", "plain-structured", time.Now(), res)
 		if out == nil || out.IsError {
 			t.Fatalf("envelopeResult вернул ошибку: %#v", out)
 		}
@@ -220,7 +220,7 @@ func TestEnvelopeDataScrubPreservesUnchangedAndTruncationMarker(t *testing.T) {
 			Content:           []mcp.Content{&mcp.TextContent{Text: "plain log"}},
 			StructuredContent: original,
 		}
-		out := m.envelopeResult("s", "unchanged", time.Now(), res, nil)
+		out := m.envelopeResult("s", "unchanged", time.Now(), res)
 		env, ok := out.StructuredContent.(map[string]any)
 		if !ok {
 			t.Fatalf("нет envelope: %T", out.StructuredContent)
@@ -346,7 +346,7 @@ func TestEnvelopeTextJSONParsesBeforeScrub(t *testing.T) {
 	if res.StructuredContent != nil {
 		t.Fatal("StructuredContent должен быть nil")
 	}
-	out := m.envelopeResult("alpha", "text-json", time.Now(), res, nil)
+	out := m.envelopeResult("alpha", "text-json", time.Now(), res)
 	if out == nil || out.IsError {
 		t.Fatalf("envelopeResult вернул ошибку: %#v", out)
 	}

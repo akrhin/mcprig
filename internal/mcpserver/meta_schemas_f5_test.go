@@ -334,8 +334,8 @@ func TestMetaSchemasF5RuntimeValidation(t *testing.T) {
 		if env["ok"] != true || env["server"] != "alpha" || env["command"] != "typed" || env["text"] != "ok" || env["truncated"] != false {
 			t.Fatalf("unexpected envelope: %v", env)
 		}
-		if _, hasErr := env["error"]; hasErr || len(env) != 7 {
-			t.Fatalf("success envelope must carry 7 keys without error, got %v", env)
+		if _, hasErr := env["error"]; hasErr || len(env) != 9 {
+			t.Fatalf("success envelope must carry 9 keys without error, got %v", env)
 		}
 		var wire map[string]any
 		if err := json.Unmarshal([]byte(resultText(t, res)), &wire); err != nil {

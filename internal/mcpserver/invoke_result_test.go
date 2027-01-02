@@ -262,8 +262,8 @@ func TestInvokeCommandEnvelopeShapes(t *testing.T) {
 		t.Fatalf("envelope structured: %s", resultText(t, res))
 	}
 	env := envelopeOf(t, res)
-	if len(env) != 7 {
-		t.Fatalf("ok envelope должен иметь ровно 7 ключей: %v", env)
+	if len(env) != 9 {
+		t.Fatalf("ok envelope должен иметь ровно 9 ключей: %v", env)
 	}
 	for _, k := range []string{"ok", "server", "command", "ms", "text", "data", "truncated"} {
 		if _, ok := env[k]; !ok {
@@ -331,8 +331,8 @@ func TestInvokeCommandEnvelopeShapes(t *testing.T) {
 	if env["ok"] != false || env["text"] != "апстрим упал" || env["error"] == nil || env["error"] == "" {
 		t.Fatalf("boom envelope: %v", env)
 	}
-	if len(env) != 8 {
-		t.Fatalf("error envelope должен иметь 8 ключей: %v", env)
+	if len(env) != 10 {
+		t.Fatalf("error envelope должен иметь 10 ключей: %v", env)
 	}
 
 	// Structured answer over maxBytes: truncated=true, marker stays in data.

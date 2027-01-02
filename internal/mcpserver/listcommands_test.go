@@ -160,12 +160,18 @@ func TestListCommandsTruncatesHugeCatalog(t *testing.T) {
 	if len(fullDesc) <= 100 || !strings.Contains(fullDesc, "tool-00") || !strings.Contains(fullDesc, "tool-01") {
 		t.Fatalf("полный describe_commands неожиданный: %d байт %q", len(fullDesc), fullDesc)
 	}
+	// Крупный лимит, чтобы длинный путь каталога данных не выталкивал
+	// полный локальный маркер в fallback; проверяем контракт, а не весь текст.
+	const describeCap = 1024
+	if len(fullDesc) <= describeCap {
+		t.Fatalf("полный describe_commands %d байт не превышает лимит %d", len(fullDesc), describeCap)
+	}
 	described := resultText(t, call(t, cs, "describe_commands", map[string]any{
-		"server": "wide", "command_names": []string{"tool-00", "tool-01"}, "maxBytes": 100,
+		"server": "wide", "command_names": []string{"tool-00", "tool-01"}, "maxBytes": describeCap,
 	}))
 	i = strings.Index(described, "\n[обрезано: ")
-	if i < 0 || !strings.HasSuffix(described, "]") {
-		t.Fatalf("describe_commands без маркера: %q", described)
+	if i <= 0 || !strings.HasSuffix(described, "]") {
+		t.Fatalf("describe_commands без головы/маркера: %q", described)
 	}
 	head, marker := described[:i], described[i+1:]
 	if !strings.HasPrefix(fullDesc, head) {
@@ -173,16 +179,15 @@ func TestListCommandsTruncatesHugeCatalog(t *testing.T) {
 	}
 	path = dumpPath(t, described)
 	token := ownerPartsFile(t, path)
-	wantMarker := fmt.Sprintf("[обрезано: %d из %d байт, полный ответ — %s?t=%s]", len(head), len(fullDesc), path, token)
-	if marker != wantMarker {
-		t.Fatalf("маркер describe_commands:\n got %q\nwant %q", marker, wantMarker)
+	prefix := fmt.Sprintf("[обрезано: %d из %d байт, ", len(head), len(fullDesc))
+	if !strings.HasPrefix(marker, prefix) || !strings.HasSuffix(marker, "]") {
+		t.Fatalf("маркер describe_commands: %q", marker)
 	}
-	if len(marker) > 100 {
-		if len(head) != 0 {
-			t.Fatalf("микро-лимит 100: маркер %d байт, но голова %d байт", len(marker), len(head))
-		}
-	} else if len(described) > 100 {
-		t.Fatalf("ответ %d байт при maxBytes 100 (маркер %d)", len(described), len(marker))
+	if !strings.Contains(marker, path+"?t="+token) {
+		t.Fatalf("маркер describe_commands не называет дамп %s?t=%s: %q", path, token, marker)
+	}
+	if len(described) > describeCap {
+		t.Fatalf("ответ %d байт при maxBytes %d (маркер %d)", len(described), describeCap, len(marker))
 	}
 	data, err = os.ReadFile(path)
 	if err != nil {
@@ -193,6 +198,25 @@ func TestListCommandsTruncatesHugeCatalog(t *testing.T) {
 	}
 	if !strings.Contains(string(data), "tool-00") || !strings.Contains(string(data), "tool-01") {
 		t.Fatalf("в дампе нет имён инструментов фикстуры")
+	}
+
+	// Граница maxBytes 255/256: ниже минимума схемы — отказ, на 256 — режет
+	// и выгружает полный каталог.
+	below := call(t, cs, "list_commands", map[string]any{"server": "wide", "maxBytes": 255})
+	if !below.IsError || !strings.Contains(resultText(t, below), "256") {
+		t.Fatalf("list_commands maxBytes=255: isError=%v %q", below.IsError, resultText(t, below))
+	}
+	at := call(t, cs, "list_commands", map[string]any{"server": "wide", "maxBytes": 256})
+	if at.IsError {
+		t.Fatalf("list_commands maxBytes=256 refused: %s", resultText(t, at))
+	}
+	atText := resultText(t, at)
+	if len(atText) > 256 || !strings.Contains(atText, "\n[обрезано: ") {
+		t.Fatalf("list_commands maxBytes=256 shape: len=%d %q", len(atText), atText)
+	}
+	atPath := dumpPath(t, atText)
+	if dumped, err := os.ReadFile(atPath); err != nil || !strings.Contains(string(dumped), "tool-39") {
+		t.Fatalf("list_commands maxBytes=256 dump: err=%v len=%d", err, len(dumped))
 	}
 }
 

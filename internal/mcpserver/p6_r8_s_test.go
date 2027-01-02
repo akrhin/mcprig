@@ -193,7 +193,7 @@ func TestP6R8TextOnlyWireRestoresTypedRawDump(t *testing.T) {
 		Content:           []mcp.Content{p6R7Image("dump-only-bytes")},
 		StructuredContent: array,
 	}
-	path, token, _, total, err := spillFullResult(context.Background(), orig, 16)
+	path, token, total, err := spillFullResult(context.Background(), orig, 16)
 	if err != nil {
 		t.Fatalf("spillFullResult: %v", err)
 	}

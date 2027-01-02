@@ -58,7 +58,7 @@ func TestP6R4NumericSecretMaskedEverywhere(t *testing.T) {
 			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: rawJSON}}}, nil
 		})
 		res := &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: rawJSON}}}
-		out := m.envelopeResult("alpha", "big", time.Now(), res, nil)
+		out := m.envelopeResult("alpha", "big", time.Now(), res)
 		env, _ := out.StructuredContent.(map[string]any)
 		data, _ := env["data"].(map[string]any)
 		if data["api_key"] != "***" {
@@ -85,7 +85,7 @@ func TestP6R4NumericSecretMaskedEverywhere(t *testing.T) {
 			return &mcp.CallToolResult{StructuredContent: map[string]any{"result": rawJSON}}, nil
 		})
 		res := &mcp.CallToolResult{StructuredContent: map[string]any{"result": rawJSON}}
-		out := m.envelopeResult("alpha", "big", time.Now(), res, nil)
+		out := m.envelopeResult("alpha", "big", time.Now(), res)
 		env, _ := out.StructuredContent.(map[string]any)
 		data, _ := env["data"].(map[string]any)
 		if data["api_key"] != "***" {
@@ -269,7 +269,7 @@ func TestP6R4EnvelopePreservesNonTextBlocks(t *testing.T) {
 
 	out := m.envelopeResult("alpha", "shot", time.Now(), &mcp.CallToolResult{
 		Content: []mcp.Content{img},
-	}, nil)
+	})
 	env, _ := out.StructuredContent.(map[string]any)
 	if env["ok"] != true {
 		t.Fatalf("image-only success env ok=%v", env["ok"])
@@ -299,7 +299,7 @@ func TestP6R4EnvelopePreservesNonTextBlocks(t *testing.T) {
 			&mcp.TextContent{Text: `{"id":9007199254740993}`},
 			&mcp.ImageContent{Data: []byte("abc"), MIMEType: "image/png"},
 		},
-	}, nil)
+	})
 	menv, _ := mixed.StructuredContent.(map[string]any)
 	mdata, _ := menv["data"].(map[string]any)
 	p6NumberAt(t, mdata, "id", "9007199254740993")
@@ -310,7 +310,7 @@ func TestP6R4EnvelopePreservesNonTextBlocks(t *testing.T) {
 	// Text-only envelope: unchanged key set, no non_text_blocks.
 	plain := m.envelopeResult("alpha", "txt", time.Now(), &mcp.CallToolResult{
 		Content: []mcp.Content{&mcp.TextContent{Text: `{"id":1}`}},
-	}, nil)
+	})
 	penv, _ := plain.StructuredContent.(map[string]any)
 	if _, has := penv["non_text_blocks"]; has {
 		t.Fatalf("text-only envelope gained non_text_blocks: %#v", penv)

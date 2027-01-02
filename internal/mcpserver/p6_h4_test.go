@@ -108,7 +108,7 @@ func TestP6FastMCPWrapperKeepsLargeNumbers(t *testing.T) {
 			res := &mcp.CallToolResult{
 				StructuredContent: map[string]any{"result": `{"id":` + lit + `}`},
 			}
-			out := m.envelopeResult("alpha", "wrap", time.Now(), res, nil)
+			out := m.envelopeResult("alpha", "wrap", time.Now(), res)
 			env, _ := out.StructuredContent.(map[string]any)
 			data, _ := env["data"].(map[string]any)
 			p6NumberAt(t, data, "id", lit)
@@ -120,7 +120,7 @@ func TestP6FastMCPWrapperKeepsLargeNumbers(t *testing.T) {
 				"result":        `{"id":` + lit + `,"items":[1]}`,
 				truncatedMarker: map[string]any{"field": "result"},
 			}
-			out = m.envelopeResult("alpha", "wrap", time.Now(), res, nil)
+			out = m.envelopeResult("alpha", "wrap", time.Now(), res)
 			env, _ = out.StructuredContent.(map[string]any)
 			if env["truncated"] != true {
 				t.Fatalf("truncated wrapper lost marker: %#v", env)
@@ -150,7 +150,7 @@ func TestP6EnvelopeKeepsLargeNumbersInStructuredContent(t *testing.T) {
 					truncatedMarker: map[string]any{"field": "items"},
 				},
 			}
-			out := m.envelopeResult("alpha", "big", time.Now(), res, nil)
+			out := m.envelopeResult("alpha", "big", time.Now(), res)
 			env, _ := out.StructuredContent.(map[string]any)
 			if env["truncated"] != true {
 				t.Fatalf("marker not seen: %#v", env)
@@ -171,7 +171,7 @@ func TestP6EnvelopeRejectsTrailingJSON(t *testing.T) {
 	t.Cleanup(func() { _ = m.Close() })
 	for _, bad := range []string{`{"a":1} extra`, `{"a":1}{"b":2}`, `[1] [2]`} {
 		res := &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: bad}}}
-		out := m.envelopeResult("alpha", "bad", time.Now(), res, nil)
+		out := m.envelopeResult("alpha", "bad", time.Now(), res)
 		env, _ := out.StructuredContent.(map[string]any)
 		if env["data"] != nil {
 			t.Fatalf("data = %#v for trailing JSON %q, want nil", env["data"], bad)

@@ -478,7 +478,9 @@ extension can still contribute them. Point the server's `skillsDir` at the
 directory and mcprig reads the files from disk itself, with no session, process
 or network call to that server. Its skills join `skills/list` under the usual
 namespace `skill://mcprig/<server>/<name>/…`, with the same quarantine, approved
-copies, permissions and limits as a skill served by the extension.
+copies, permissions and limits as a skill served by the extension. A server
+that only has `skillsDir` still counts as a skill carrier in the `notExposed`
+refusal hint, which then points at `read_resource` by `skill://` URI.
 
 ### Configuring the directory
 

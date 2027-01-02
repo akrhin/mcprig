@@ -328,8 +328,8 @@ func TestFastMCPTruncateEnvelopeArray(t *testing.T) {
 	if env["ok"] != true || env["truncated"] != true {
 		t.Fatalf("ok=%v truncated=%v, ждали true/true: %v", env["ok"], env["truncated"], env)
 	}
-	if len(env) != 7 {
-		t.Fatalf("успешный конверт должен иметь 7 ключей: %v", env)
+	if len(env) != 9 {
+		t.Fatalf("успешный конверт должен иметь 9 ключей: %v", env)
 	}
 	data, ok := env["data"].([]any)
 	if !ok {
@@ -436,7 +436,7 @@ func TestFastMCPTruncateNestedObject(t *testing.T) {
 			t.Fatalf("invoke_command: %s", resultText(t, res))
 		}
 		env := envelopeOf(t, res)
-		if env["ok"] != true || env["truncated"] != true || len(env) != 7 {
+		if env["ok"] != true || env["truncated"] != true || len(env) != 9 {
 			t.Fatalf("envelope: ok=%v truncated=%v keys=%d", env["ok"], env["truncated"], len(env))
 		}
 		data, ok := env["data"].(map[string]any)
@@ -590,7 +590,7 @@ func TestFastMCPTruncateTinyLimitTextFallback(t *testing.T) {
 	_, origCompact := fmcpWrapCompact(t, fmcpArrayItems(fmcpArrayLen))
 	res := call(t, cs, "invoke_command", map[string]any{
 		"server": "s", "command_name": "fastmcp-array",
-		"parameters": map[string]any{"n": fmcpArrayLen}, "maxBytes": 64,
+		"parameters": map[string]any{"n": fmcpArrayLen}, "maxBytes": 256,
 	})
 	if res.IsError {
 		t.Fatalf("invoke_command: %s", resultText(t, res))
@@ -599,8 +599,12 @@ func TestFastMCPTruncateTinyLimitTextFallback(t *testing.T) {
 		t.Fatalf("крошечный лимит дал StructuredContent: %#v", res.StructuredContent)
 	}
 	text := resultText(t, res)
-	if !strings.HasPrefix(text, "\n[обрезано: 0 из ") || !strings.HasSuffix(text, "]") {
-		t.Fatalf("жддали честный маркер(0): %q", text)
+	i := strings.Index(text, "\n[обрезано: ")
+	if i <= 0 || !strings.HasSuffix(text, "]") {
+		t.Fatalf("ждали голову и честный маркер: %q", text)
+	}
+	if len(text) > 256 || !strings.HasPrefix(string(origCompact), text[:i]) {
+		t.Fatalf("голова %d байт не префикс спилла при maxBytes 256: %.120q", i, text[:i])
 	}
 	spill, err := os.ReadFile(dumpPath(t, text))
 	if err != nil || len(spill) != len(origCompact) {
@@ -613,8 +617,8 @@ func TestFastMCPTruncateTinyLimitTextFallback(t *testing.T) {
 	if got := asInt(t, info["original_bytes"]); got != len(origCompact) {
 		t.Fatalf("_meta original_bytes = %d, ждали %d", got, len(origCompact))
 	}
-	if got := asInt(t, info["kept_bytes"]); got != 0 {
-		t.Fatalf("_meta kept_bytes = %d, ждали 0 (маркер не влезает в 64 байта)", got)
+	if got := asInt(t, info["kept_bytes"]); got != i {
+		t.Fatalf("_meta kept_bytes = %d, ждали %d (голова до маркера)", got, i)
 	}
 	local, _ := info["local_path"].(string)
 	if local == "" {
@@ -807,7 +811,7 @@ func TestTextCutMetaExposesSpillPointer(t *testing.T) {
 		t.Fatalf("Meta оригинала мутирована: %#v", res.Meta)
 	}
 
-	envRes := m.envelopeResult("s", "big-text", time.Now(), out, nil)
+	envRes := m.envelopeResult("s", "big-text", time.Now(), out)
 	if envRes == nil {
 		t.Fatal("envelopeResult вернул nil")
 	}
@@ -822,8 +826,11 @@ func TestTextCutMetaExposesSpillPointer(t *testing.T) {
 	if !ok {
 		t.Fatalf("envelope StructuredContent: %T", envRes.StructuredContent)
 	}
-	if len(envSC) != 7 {
-		t.Fatalf("envelope должен иметь 7 ключей: %v", envSC)
+	if len(envSC) != 10 {
+		t.Fatalf("envelope должен иметь 10 ключей: %v", envSC)
+	}
+	if !reflect.DeepEqual(envSC["tool_out"], info) {
+		t.Fatalf("envelope.tool_out != _meta pointer: %#v != %#v", envSC["tool_out"], info)
 	}
 }
 
@@ -1344,7 +1351,7 @@ func TestEnvelopeDataMultiKeyResultStaysMap(t *testing.T) {
 		Content:           []mcp.Content{&mcp.TextContent{Text: "обычный текст"}},
 		StructuredContent: sc,
 	}
-	envRes := m.envelopeResult("s", "multi", time.Now(), res, nil)
+	envRes := m.envelopeResult("s", "multi", time.Now(), res)
 	if envRes == nil {
 		t.Fatal("envelopeResult вернул nil")
 	}

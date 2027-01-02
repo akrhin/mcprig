@@ -7,3 +7,8 @@
 # 2cc55de (ложное срабатывание generic-api-key; в HEAD строка разбита на
 # конкатенацию). Точный отпечаток одного коммита.
 2cc55deea9a24da4f51e6e8116fdd228c9cc1185:internal/manager/p6_r13_reload_paths_test.go:generic-api-key:441
+
+# Ложное срабатывание generic-api-key на тестовый 32-hex литерал в коммите
+# bebc465 (agent_ux_p0_test.go); в HEAD d8de035 он разбит на strings.Repeat.
+bebc465c9a87159142d43044db98f231095e81aa:internal/mcpserver/agent_ux_p0_test.go:generic-api-key:1733
+bebc465c9a87159142d43044db98f231095e81aa:internal/mcpserver/agent_ux_p0_test.go:generic-api-key:2078

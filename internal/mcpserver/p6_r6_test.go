@@ -318,7 +318,7 @@ func TestP6R6MixedAttachmentCutAndDump(t *testing.T) {
 	}
 
 	// Envelope keeps the attachment and counts it (B2).
-	envRes := (&Manager{}).envelopeResult("alpha", "big", time.Now(), out, nil)
+	envRes := (&Manager{}).envelopeResult("alpha", "big", time.Now(), out)
 	env, _ := envRes.StructuredContent.(map[string]any)
 	if env["non_text_blocks"] != 1 || env["truncated"] != true {
 		t.Fatalf("envelope lost mixed attachment: non_text_blocks=%v truncated=%v", env["non_text_blocks"], env["truncated"])
@@ -388,7 +388,7 @@ func TestP6R6EnvelopeScrubsNonTextBlocks(t *testing.T) {
 		MIMEType: "text/plain", Meta: mcp.Meta{"auth": secret},
 	}
 	res := &mcp.CallToolResult{Content: []mcp.Content{img, link}}
-	out := m.envelopeResult("alpha", "big", time.Now(), res, nil)
+	out := m.envelopeResult("alpha", "big", time.Now(), res)
 	env, _ := out.StructuredContent.(map[string]any)
 	if env["non_text_blocks"] != 2 {
 		t.Fatalf("non_text_blocks = %v, want 2", env["non_text_blocks"])
@@ -427,7 +427,8 @@ func TestP6R6EnvelopeScrubsNonTextBlocks(t *testing.T) {
 }
 
 // R6 item 8: the invoke_command description reflects patternProperties hints,
-// const:null and the optional non_text_blocks without promising fixed key counts.
+// const:null, the optional non_text_blocks and the stage fields in the
+// envelope (success 9 base keys, failure 10 with error).
 func TestP6R6InvokeCommandDescriptionAccurate(t *testing.T) {
 	m := New(&config.Config{}, "test", nil)
 	t.Cleanup(func() { _ = m.Close() })
@@ -445,12 +446,12 @@ func TestP6R6InvokeCommandDescriptionAccurate(t *testing.T) {
 	if desc == "" {
 		t.Fatal("invoke_command missing")
 	}
-	for _, bad := range []string{"patternProperties ignored", "(7 keys)", "(ok:false, 8 keys)", "8-key envelope"} {
+	for _, bad := range []string{"patternProperties ignored", "(7 keys)", "(ok:false, 8 keys)", "8-key envelope", "7 base keys", "8 base keys"} {
 		if strings.Contains(desc, bad) {
 			t.Errorf("description still carries false claim %q", bad)
 		}
 	}
-	for _, want := range []string{"patternProperties", "const:null", "non_text_blocks", "7 base keys", "8 base keys"} {
+	for _, want := range []string{"patternProperties", "const:null", "non_text_blocks", "9 base keys", "10 base keys"} {
 		if !strings.Contains(desc, want) {
 			t.Errorf("description missing %q", want)
 		}

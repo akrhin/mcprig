@@ -57,7 +57,7 @@ func TestPreflightUnknownAdditionalPropertiesFalse(t *testing.T) {
 		if i, j := strings.Index(text, reason), strings.Index(text, "Вызов: "); i < 0 || j < 0 || i >= j {
 			t.Errorf("причина должна идти до примера Вызов: %q", text)
 		}
-		const unknownLine = "неизвестные для этой схемы ключи (не в properties): bogus. additionalProperties: false — апстрим их отклонит"
+		const unknownLine = "неизвестные для этой схемы ключи (не в properties): bogus. additionalProperties: false. Известные ключи: file. Вызов отклонён локально. Подсказка: проверьте имя параметра по списку известных ключей"
 		if !strings.HasSuffix(text, unknownLine) {
 			t.Errorf("отказ не оканчивается строкой неизвестных ключей %q: %q", unknownLine, text)
 		}
@@ -70,10 +70,20 @@ func TestPreflightUnknownAdditionalPropertiesFalse(t *testing.T) {
 		}
 	})
 
-	t.Run("open true and absent pass through", func(t *testing.T) {
-		for _, additional := range []any{true, nil} {
-			s := unknownTestSchema(additional, props, "file")
-			preflightUnknownPass(t, s, `{"file":"a.go","bogusParam":1,"configPath":"/x"}`)
+	t.Run("true passes unknown and absent with properties refuses", func(t *testing.T) {
+		open := unknownTestSchema(true, props, "file")
+		preflightUnknownPass(t, open, `{"file":"a.go","bogusParam":1,"configPath":"/x"}`)
+		absent := unknownTestSchema(nil, props, "file")
+		text := preflightUnknownRefuse(t, absent, `{"file":"a.go","bogusParam":1,"configPath":"/x"}`)
+		for _, want := range []string{
+			"неизвестные параметры: схема перечисляет только properties",
+			"неизвестные для этой схемы ключи (не в properties): bogusParam, configPath",
+			"Известные ключи: file",
+			"Вызов отклонён локально",
+		} {
+			if !strings.Contains(text, want) {
+				t.Errorf("отказ открытой схемы с properties не содержит %q: %q", want, text)
+			}
 		}
 	})
 
@@ -333,7 +343,7 @@ func TestPreflightTopLevelAlternativesSkipUnknownAndTypos(t *testing.T) {
 	})
 
 	t.Run("non-ascii key is not a case typo", func(t *testing.T) {
-		schema := unknownTestSchema(nil, map[string]any{"k": map[string]any{"type": "string"}})
+		schema := unknownTestSchema(true, map[string]any{"k": map[string]any{"type": "string"}})
 		kelvin := string(rune(0x212A))
 		preflightUnknownPass(t, schema, `{"`+kelvin+`":"x"}`)
 		var calls int32
@@ -438,13 +448,17 @@ func TestPreflightUnknownTypoNormalization(t *testing.T) {
 		}
 	})
 
-	t.Run("open extra keys pass through", func(t *testing.T) {
-		s := unknownTestSchema(nil, props)
+	t.Run("open extra keys pass through only with additionalProperties true", func(t *testing.T) {
+		s := unknownTestSchema(true, props)
 		preflightUnknownPass(t, s, `{"config":"a","configPath":"b"}`)
 		preflightUnknownPass(t, s, `{"file":"a","filePath":"b"}`)
 		preflightUnknownPass(t, s, `{"projectPath":"/p","bogusParam":1}`)
 		preflightUnknownPass(t, s, `{"name_path":"n"}`)
-		preflightUnknownPass(t, unknownTestSchema(true, props), `{"projectPath":"/p","bogusParam":1}`)
+		absent := unknownTestSchema(nil, props)
+		text := preflightUnknownRefuse(t, absent, `{"file":"a","filePath":"b"}`)
+		if !strings.Contains(text, "Известные ключи: config, file, name_path_pattern, projectPath") {
+			t.Errorf("отказ схемы с properties не перечисляет известные ключи: %q", text)
+		}
 	})
 
 	t.Run("ambiguous normalized matches are not refused", func(t *testing.T) {
@@ -452,7 +466,7 @@ func TestPreflightUnknownTypoNormalization(t *testing.T) {
 			"config_path": map[string]any{"type": "string"},
 			"configPath":  map[string]any{"type": "string"},
 		}
-		s := unknownTestSchema(nil, amb)
+		s := unknownTestSchema(true, amb)
 		preflightUnknownPass(t, s, `{"config-path":"x"}`)
 		preflightUnknownPass(t, s, `{"Config_Path":"x"}`)
 	})
@@ -476,7 +490,8 @@ func TestPreflightUnknownTypoNormalization(t *testing.T) {
 }
 
 // Distance-1 misspellings are not a typo fallback: only exact case/_/- normalization
-// is refused in open schemas, so filePat and one-letter-missing length keys pass through without a hint.
+// is hinted. additionalProperties:true keeps them as pass-through unknowns; an absent
+// additionalProperties with properties refuses them as unknown without a typo hint.
 func TestPreflightNoFuzzyTypoGuess(t *testing.T) {
 	props := map[string]any{
 		"filePath": map[string]any{"type": "string"},
@@ -485,9 +500,10 @@ func TestPreflightNoFuzzyTypoGuess(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
 		additional any
+		refuse     bool
 	}{
-		{"open absent", nil},
-		{"additional true", true},
+		{"open absent", nil, true},
+		{"additional true", true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := unknownTestSchema(tc.additional, props)
@@ -497,7 +513,17 @@ func TestPreflightNoFuzzyTypoGuess(t *testing.T) {
 				`{"FilePat":"x"}`,
 				"{\"length\":\"ok\",\"filePat\":\"x\",\"leng" + "ht\":\"y\"}",
 			} {
-				preflightUnknownPass(t, s, params)
+				if !tc.refuse {
+					preflightUnknownPass(t, s, params)
+					continue
+				}
+				text := preflightUnknownRefuse(t, s, params)
+				if strings.Contains(text, "возможно, имелся в виду") {
+					t.Errorf("расстояние-1 не должно выдавать подсказку опечатки: %q", text)
+				}
+				if !strings.Contains(text, "Известные ключи: filePath, length") {
+					t.Errorf("отказ должен перечислить известные ключи: %q", text)
+				}
 			}
 		})
 	}
@@ -556,7 +582,8 @@ func TestInvokeCommandPreflightUnknownLocalRefusal(t *testing.T) {
 		"additionalProperties": false,
 	}
 	openTypo := map[string]any{
-		"type": "object",
+		"type":                 "object",
+		"additionalProperties": true,
 		"properties": map[string]any{
 			"projectPath": map[string]any{"type": "string"},
 			"file":        map[string]any{"type": "string"},
@@ -581,11 +608,14 @@ func TestInvokeCommandPreflightUnknownLocalRefusal(t *testing.T) {
 		text := resultText(t, res)
 		for _, want := range []string{
 			"неизвестные параметры (схема запрещает additionalProperties)",
-			"неизвестные для этой схемы ключи (не в properties): bogus. additionalProperties: false — апстрим их отклонит",
+			"неизвестные для этой схемы ключи (не в properties): bogus. additionalProperties: false. Известные ключи: file. Вызов отклонён локально",
 		} {
 			if !strings.Contains(text, want) {
 				t.Errorf("отказ не содержит %q: %q", want, text)
 			}
+		}
+		if strings.Contains(text, "уйдут") || strings.Contains(text, "в апстрим") {
+			t.Errorf("локальный отказ не должен обещать отправку в апстрим: %q", text)
 		}
 		if strings.HasPrefix(text, ".") {
 			t.Errorf("отказ не должен начинаться с ведущей точки: %q", text)

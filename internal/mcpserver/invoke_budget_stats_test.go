@@ -867,6 +867,51 @@ func (u *refusalUpstream) dial(version string) func(context.Context, *config.Ser
 	}
 }
 
+// A tools/list delay happens during preparation: the envelope attributes it to
+// prepare_ms, not upstream_ms, while the tool call itself stays upstream.
+func TestInvokeCommandStageAttributionToolsListDelay(t *testing.T) {
+	hold := newResponseHold()
+	defer hold.releaseNow()
+	u := &budgetUpstream{}
+	m := budgetManager(t, u, hold, 0)
+	cs := clientFor(t, m.Server())
+	go func() {
+		select {
+		case <-hold.held:
+			time.Sleep(80 * time.Millisecond)
+			hold.releaseNow()
+		case <-time.After(2 * time.Second):
+			hold.releaseNow()
+		}
+	}()
+	res := call(t, cs, "invoke_command", map[string]any{
+		"server": "alpha", "command_name": "echo", "parameters": map[string]any{"text": "hi"}, "envelope": true,
+	})
+	if res.IsError {
+		t.Fatalf("invoke_command: %s", resultText(t, res))
+	}
+	var env map[string]any
+	if err := json.Unmarshal([]byte(resultText(t, res)), &env); err != nil {
+		t.Fatalf("envelope JSON: %v", err)
+	}
+	if env["ok"] != true {
+		t.Fatalf("envelope ok=%v: %#v", env["ok"], env)
+	}
+	ms, prep, up := asInt(t, env["ms"]), asInt(t, env["prepare_ms"]), asInt(t, env["upstream_ms"])
+	if prep < 60 {
+		t.Fatalf("tools/list delay not in prepare_ms: prep=%d ms=%d up=%d", prep, ms, up)
+	}
+	if up >= prep {
+		t.Fatalf("tools/list delay leaked into upstream_ms: prep=%d up=%d", prep, up)
+	}
+	if ms < prep+up {
+		t.Fatalf("ms=%d < prepare_ms+upstream_ms=%d", ms, prep+up)
+	}
+	if got := u.calls.Load(); got != 1 {
+		t.Fatalf("upstream calls=%d, want 1", got)
+	}
+}
+
 func TestLocalRefusalsRecordedInRawOnce(t *testing.T) {
 	secret := "q7-" + "v3k9" + "m2p4"
 	secretTool := "tool-" + secret

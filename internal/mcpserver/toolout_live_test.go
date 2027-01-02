@@ -452,10 +452,10 @@ func TestLiveInvokeManyStructuredUnderAndOverLimit(t *testing.T) {
 	})
 }
 
-// Над-лимитный веер (text-ветка jsonResult без StructuredContent): per-entry
-// maxBytes 1048576 пропускает каждые ~600 КБ, но сумма двух больше потолка
-// maxAllowedBytes — ответ режется текстом с маркером, дамп держит полный
-// JSON-массив веера.
+// Над-лимитный веер (text-ветка без StructuredContent): per-entry maxBytes
+// 1048576 пропускает каждые ~600 КБ, но сумма двух больше потолка
+// maxAllowedBytes — ответ остаётся валидным JSON-массивом, а длинный result
+// элемента уходит в дамп и заменяется маркером со ссылкой на него.
 func TestLiveInvokeManyOversizeTextFanOutSpill(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("MCPRIG_DATA_DIR", dir)
@@ -487,49 +487,46 @@ func TestLiveInvokeManyOversizeTextFanOutSpill(t *testing.T) {
 	if len(text) > maxAllowedBytes {
 		t.Fatalf("ответ веера %d байт больше потолка %d", len(text), maxAllowedBytes)
 	}
-	i := strings.Index(text, "\n[обрезано: ")
-	if i <= 0 || !strings.HasSuffix(text, "]") {
-		t.Fatalf("нет головы/маркера усечения веера: %q", text[:min(len(text), 160)])
+	if !json.Valid([]byte(text)) {
+		t.Fatalf("ответ веера не валидный JSON: %.160q", text[:min(len(text), 160)])
 	}
-	if !strings.Contains(text[i:], " байт, полный ответ — ") {
-		t.Fatalf("маркер не назвал полный ответ: %q", text[i:])
+	var out []manyAnswer
+	if err := json.Unmarshal([]byte(text), &out); err != nil {
+		t.Fatalf("ответ веера не JSON-массив: %v", err)
 	}
-	if json.Valid([]byte(text)) {
-		t.Fatalf("усечённый текст веера оказался валидным JSON")
-	}
-	var parsed any
-	if err := json.Unmarshal([]byte(text), &parsed); err == nil {
-		t.Fatalf("усечённый текст веера разобрался как JSON: %T", parsed)
-	}
-	data, err := os.ReadFile(dumpPath(t, text))
-	if err != nil {
-		t.Fatalf("дамп веера: %v", err)
-	}
-	if len(data) <= maxAllowedBytes {
-		t.Fatalf("дамп %d байт не больше потолка %d: усечения не было", len(data), maxAllowedBytes)
-	}
-	if !strings.HasPrefix(string(data), text[:i]) {
-		t.Fatalf("срез не голова полного ответа веера")
-	}
-	var full []map[string]any
-	if err := json.Unmarshal(data, &full); err != nil {
-		t.Fatalf("дамп веера не JSON-массив: %v", err)
-	}
-	if len(full) != 2 {
-		t.Fatalf("в дампе %d записей, ждали 2", len(full))
+	if len(out) != 2 {
+		t.Fatalf("записей %d, ждали 2", len(out))
 	}
 	want := strings.Repeat("x", n)
-	for j, entry := range full {
-		if ok, _ := entry["ok"].(bool); !ok {
-			t.Fatalf("full[%d].ok = %v", j, entry["ok"])
+	spilled := 0
+	for j, entry := range out {
+		if !entry.OK || entry.Server != "srv" || entry.CommandName != "big" || entry.MS < 0 {
+			t.Fatalf("entry[%d] потерял статус: %+v", j, entry)
 		}
-		if entry["server"] != "srv" || entry["command_name"] != "big" {
-			t.Fatalf("full[%d] сервер/команда: %v/%v", j, entry["server"], entry["command_name"])
+		got, ok := entry.Result.(string)
+		if !ok {
+			t.Fatalf("entry[%d].result = %T", j, entry.Result)
 		}
-		got, ok := entry["result"].(string)
-		if !ok || got != want {
-			t.Fatalf("full[%d].result: %T длиной %d, ждали %d байт текста", j, entry["result"], len(got), n)
+		if strings.Contains(got, "[обрезано: ") {
+			spilled++
+			if !strings.HasSuffix(got, "]") {
+				t.Fatalf("entry[%d] маркер не закрыт: %q", j, got[len(got)-80:])
+			}
+			data, err := os.ReadFile(dumpPath(t, got))
+			if err != nil {
+				t.Fatalf("дамп entry[%d]: %v", j, err)
+			}
+			if len(data) != n || string(data) != want {
+				t.Fatalf("дамп entry[%d] = %d байт, ждали %d байт текста", j, len(data), n)
+			}
+			continue
 		}
+		if got != want {
+			t.Fatalf("entry[%d].result: длиной %d, ждали %d байт текста", j, len(got), n)
+		}
+	}
+	if spilled == 0 {
+		t.Fatal("над-потолочный веер не выгрузил ни одного result")
 	}
 }
 

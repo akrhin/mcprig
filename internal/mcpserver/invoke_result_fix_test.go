@@ -205,7 +205,7 @@ func TestEnvelopeDataParsesJSONArrays(t *testing.T) {
 	// json.Number).
 	direct := m.envelopeResult("s", "array-text", time.Now(), &mcp.CallToolResult{
 		Content: []mcp.Content{&mcp.TextContent{Text: "[1, 2, 3]"}},
-	}, nil)
+	})
 	denv, ok := direct.StructuredContent.(map[string]any)
 	if !ok || denv["text"] != "[1, 2, 3]" {
 		t.Fatalf("direct envelope = %#v", direct.StructuredContent)
@@ -311,7 +311,7 @@ func TestEnvelopeRefusalsAfterStrictArgs(t *testing.T) {
 				}
 			},
 			server: "alpha", command: "echo",
-			errContains: []string{"укажите command_name (или command)"},
+			errContains: []string{"command и command_name должны совпадать"},
 		},
 		{
 			name: "empty server",
@@ -423,8 +423,8 @@ func TestEnvelopeRefusalsAfterStrictArgs(t *testing.T) {
 				t.Fatalf("ожидался IsError=true: %s", resultText(t, res))
 			}
 			env := envelopeOf(t, res)
-			if len(env) != 8 {
-				t.Fatalf("error envelope должен иметь 8 ключей: %v", env)
+			if len(env) != 10 {
+				t.Fatalf("error envelope должен иметь 10 ключей: %v", env)
 			}
 			if env["ok"] != false {
 				t.Fatalf("ok = %v, want false: %v", env["ok"], env)
@@ -534,7 +534,7 @@ func TestEnvelopeErrorScrubsOtherServerSecret(t *testing.T) {
 		IsError: true,
 		Content: []mcp.Content{&mcp.TextContent{Text: "boom " + secretB + " end"}},
 	}
-	out := m.envelopeResult("alpha", "echo", time.Now(), res, nil)
+	out := m.envelopeResult("alpha", "echo", time.Now(), res)
 	if out == nil || !out.IsError {
 		t.Fatalf("envelopeResult потерял IsError: %#v", out)
 	}

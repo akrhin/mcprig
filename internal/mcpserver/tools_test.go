@@ -158,7 +158,10 @@ func TestDescribeCommandsKeepsSchema(t *testing.T) {
 	if len(out.Commands) != 1 || out.Commands[0].Name != "echo" {
 		t.Fatalf("want the echo schema, got %+v", out.Commands)
 	}
-	wantJSON, err := json.Marshal(objectSchema(map[string]any{"text": map[string]any{"type": "string"}}))
+	wantJSON, err := json.Marshal(objectSchema(map[string]any{
+		"text": map[string]any{"type": "string"},
+		"ms":   map[string]any{"type": "integer"},
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -138,8 +138,9 @@ func TestTruncateResultRepairsDumpDirPermissions(t *testing.T) {
 	}
 }
 
-// Ошибка записи полного ответа не оставляет в каталоге выгрузки полудокачанную
-// пару .txt/.owner: truncateResult возвращает ошибку и чистит за собой.
+// Ошибка записи полного ответа после успешного апстрима не становится ошибкой
+// вызова: клиент получает превью с явным маркером, вызов считается выполненным,
+// дамп не остаётся.
 func TestTruncateResultLeavesNoFileOnWriteError(t *testing.T) {
 	dir := t.TempDir()
 	dumpDir(t, dir)
@@ -154,9 +155,15 @@ func TestTruncateResultLeavesNoFileOnWriteError(t *testing.T) {
 		return orig(f, p)
 	}
 
-	_, err := (&Manager{}).truncateResult(context.Background(), textResult(defaultMaxBytes+100), defaultMaxBytes)
-	if err == nil {
-		t.Fatal("truncateResult проглотил ошибку записи")
+	out, err := (&Manager{}).truncateResult(context.Background(), textResult(defaultMaxBytes+100), defaultMaxBytes)
+	if err != nil {
+		t.Fatalf("truncateResult вернул ошибку после успешного апстрима: %v", err)
+	}
+	if out == nil || !strings.Contains(resultText(t, out), "полный ответ не сохранён — ошибка выгрузки; вызов выполнен, не повторяйте") {
+		t.Fatalf("нет graceful-превью при ошибке записи: %#v", out)
+	}
+	if len(resultText(t, out)) > defaultMaxBytes {
+		t.Fatalf("превью вышло за maxBytes: %d", len(resultText(t, out)))
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -171,7 +178,8 @@ func TestTruncateResultLeavesNoFileOnWriteError(t *testing.T) {
 	}
 }
 
-// Ошибка закрытия также не оставляет выгрузку на диске.
+// Ошибка закрытия также не оставляет выгрузку на диске и сохраняет исход
+// апстрима: превью с маркером, без абсолютных путей и причины.
 func TestTruncateResultLeavesNoFileOnCloseError(t *testing.T) {
 	dir := t.TempDir()
 	dumpDir(t, dir)
@@ -179,9 +187,16 @@ func TestTruncateResultLeavesNoFileOnCloseError(t *testing.T) {
 	t.Cleanup(func() { spillClose = orig })
 	spillClose = func(*os.File) error { return errors.New("close boom") }
 
-	_, err := (&Manager{}).truncateResult(context.Background(), textResult(defaultMaxBytes+1), defaultMaxBytes)
-	if err == nil || !strings.Contains(err.Error(), "запись полного ответа") {
-		t.Fatalf("ожидалась ошибка записи полного ответа, получено %v", err)
+	out, err := (&Manager{}).truncateResult(context.Background(), textResult(defaultMaxBytes+1), defaultMaxBytes)
+	if err != nil {
+		t.Fatalf("ошибка закрытия стала ошибкой вызова: %v", err)
+	}
+	text := resultText(t, out)
+	if !strings.Contains(text, "полный ответ не сохранён — ошибка выгрузки; вызов выполнен, не повторяйте") {
+		t.Fatalf("нет graceful-маркера при ошибке закрытия: %q", text)
+	}
+	if strings.Contains(text, dir) || strings.Contains(text, "close boom") {
+		t.Fatalf("ответ светит путь/причину: %q", text)
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -203,9 +218,16 @@ func TestTruncateResultReportsDumpDirError(t *testing.T) {
 	}
 	dumpDir(t, filepath.Join(blocker, "sub"))
 
-	_, err := (&Manager{}).truncateResult(context.Background(), textResult(defaultMaxBytes+1), defaultMaxBytes)
-	if err == nil || !strings.Contains(err.Error(), "каталог выгрузки") {
-		t.Fatalf("ожидалась ошибка каталога выгрузки, получено %v", err)
+	out, err := (&Manager{}).truncateResult(context.Background(), textResult(defaultMaxBytes+1), defaultMaxBytes)
+	if err != nil {
+		t.Fatalf("ошибка каталога стала ошибкой вызова: %v", err)
+	}
+	text := resultText(t, out)
+	if !strings.Contains(text, "полный ответ не сохранён — ошибка выгрузки; вызов выполнен, не повторяйте") {
+		t.Fatalf("нет graceful-маркера при ошибке каталога: %q", text)
+	}
+	if strings.Contains(text, blocker) || strings.Contains(text, "not-a-dir") {
+		t.Fatalf("ответ светит абсолютный путь: %q", text)
 	}
 }
 
@@ -680,8 +702,8 @@ func TestTruncateResultRefusesSymlinkedDumpDir(t *testing.T) {
 	dumpDir(t, target)
 
 	res, err := (&Manager{}).truncateResult(context.Background(), textResult(defaultMaxBytes+1), defaultMaxBytes)
-	if err == nil {
-		t.Fatalf("выгрузка в симлинк принята: %+v", res)
+	if err != nil || res == nil || !strings.Contains(resultText(t, res), "полный ответ не сохранён — ошибка выгрузки; вызов выполнен, не повторяйте") {
+		t.Fatalf("выгрузка в симлинк не отклонена graceful-путём: res=%+v err=%v", res, err)
 	}
 	entries, rerr := os.ReadDir(victim)
 	if rerr != nil {
