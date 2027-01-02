@@ -2251,9 +2251,13 @@ func TestAgentUXDeepStructuredFallsBackToText(t *testing.T) {
 				}},
 			}
 			m, _ := p1Manager(t, nil, tools)
+			maxBytes := 512
+			if need := m.toolOutMarkerNeed(context.Background()); need > maxBytes {
+				maxBytes = need
+			}
 			cs := clientFor(t, m.Server())
 			res := call(t, cs, "invoke_command", map[string]any{
-				"server": "s", "command_name": "deep", "parameters": map[string]any{}, "maxBytes": 256,
+				"server": "s", "command_name": "deep", "parameters": map[string]any{}, "maxBytes": maxBytes,
 			})
 			if res.IsError {
 				t.Fatalf("deep structured answer failed: %s", resultText(t, res))
@@ -2262,7 +2266,7 @@ func TestAgentUXDeepStructuredFallsBackToText(t *testing.T) {
 				t.Fatalf("fallback fabricated StructuredContent: %T", res.StructuredContent)
 			}
 			text := resultText(t, res)
-			if len(text) > 256 || !strings.HasPrefix(text, "{") || !strings.Contains(text, "\n[обрезано: ") {
+			if len(text) > maxBytes || !strings.HasPrefix(text, "{") || !strings.Contains(text, "\n[обрезано: ") {
 				t.Fatalf("text fallback wrong: len=%d %.120q", len(text), text)
 			}
 			info := p1Pointer(t, res)

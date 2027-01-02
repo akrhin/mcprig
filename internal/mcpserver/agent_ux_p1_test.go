@@ -762,20 +762,24 @@ func TestAgentUXP1SpillFailureIsGracefulAndNeutral(t *testing.T) {
 		}}, nil
 	}}
 	m, calls := p1Manager(t, nil, tools)
+	maxBytes := 512
+	if need := m.toolOutMarkerNeed(context.Background()); need > maxBytes {
+		maxBytes = need
+	}
 	cs := clientFor(t, m.Server())
 
 	res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{
 		Name: "invoke_command",
 		Arguments: map[string]any{
 			"server": "s", "command_name": "big-text",
-			"parameters": map[string]any{"n": 5000}, "maxBytes": 256,
+			"parameters": map[string]any{"n": 5000}, "maxBytes": maxBytes,
 		},
 	})
 	if err != nil {
 		t.Fatalf("invoke_command returned protocol error: %v", err)
 	}
 	check("invoke_command", res, false)
-	if len(resultText(t, res)) > 256 || !strings.HasPrefix(resultText(t, res), "xxx") {
+	if len(resultText(t, res)) > maxBytes || !strings.HasPrefix(resultText(t, res), "xxx") {
 		t.Fatalf("invoke_command preview shape: len=%d %.40q", len(resultText(t, res)), resultText(t, res))
 	}
 	if atomic.LoadInt32(calls) != 1 {
@@ -786,7 +790,7 @@ func TestAgentUXP1SpillFailureIsGracefulAndNeutral(t *testing.T) {
 		Name: "invoke_command",
 		Arguments: map[string]any{
 			"server": "s", "command_name": "big-text",
-			"parameters": map[string]any{"n": 5000}, "maxBytes": 256, "envelope": true,
+			"parameters": map[string]any{"n": 5000}, "maxBytes": maxBytes, "envelope": true,
 		},
 	})
 	if err != nil {
@@ -809,7 +813,7 @@ func TestAgentUXP1SpillFailureIsGracefulAndNeutral(t *testing.T) {
 
 	res = call(t, cs, "invoke_many", map[string]any{"calls": []any{
 		map[string]any{"server": "s", "command_name": "big-text", "parameters": map[string]any{"n": 5000}},
-	}, "maxBytes": 256})
+	}, "maxBytes": maxBytes})
 	if res.IsError {
 		t.Fatalf("invoke_many spill failure turned batch into tool error: %s", resultText(t, res))
 	}
@@ -827,7 +831,7 @@ func TestAgentUXP1SpillFailureIsGracefulAndNeutral(t *testing.T) {
 
 	// The upstream's own isError is preserved on both direct and batch calls.
 	failRes := call(t, cs, "invoke_command", map[string]any{
-		"server": "s", "command_name": "fail-big", "parameters": map[string]any{}, "maxBytes": 256,
+		"server": "s", "command_name": "fail-big", "parameters": map[string]any{}, "maxBytes": maxBytes,
 	})
 	check("invoke_command isError", failRes, true)
 	if !strings.Contains(resultText(t, failRes), "upstream failure") {
@@ -838,7 +842,7 @@ func TestAgentUXP1SpillFailureIsGracefulAndNeutral(t *testing.T) {
 	}
 	failBatch := call(t, cs, "invoke_many", map[string]any{"calls": []any{
 		map[string]any{"server": "s", "command_name": "fail-big", "parameters": map[string]any{}},
-	}, "maxBytes": 256})
+	}, "maxBytes": maxBytes})
 	if !failBatch.IsError {
 		t.Fatalf("all-failed isError batch lost IsError: %s", resultText(t, failBatch))
 	}
@@ -1682,12 +1686,16 @@ func TestAgentUXP1NestedSpillFailureGraceful(t *testing.T) {
 			inner := newNestedInner(t, []*config.Server{stdio("big")}, f)
 			f.sets["infra"] = inner
 			outer := newNestedOuter(t, &config.Config{Servers: []*config.Server{stdio("infra")}}, f)
+			maxBytes := 512
+			if need := outer.toolOutMarkerNeed(context.Background()); need > maxBytes {
+				maxBytes = need
+			}
 			cs := clientFor(t, outer.Server())
 
 			res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{
 				Name: "invoke_command",
 				Arguments: map[string]any{
-					"server": "infra/big", "command_name": "big", "maxBytes": 256,
+					"server": "infra/big", "command_name": "big", "maxBytes": maxBytes,
 				},
 			})
 			if err != nil {
@@ -1703,7 +1711,7 @@ func TestAgentUXP1NestedSpillFailureGraceful(t *testing.T) {
 			if !strings.HasPrefix(text, "nested-head-") {
 				t.Fatalf("upstream preview head lost: %.120q", text)
 			}
-			if len(text) > 256 {
+			if len(text) > maxBytes {
 				t.Fatalf("preview exceeds maxBytes: len=%d", len(text))
 			}
 			for _, bad := range []string{dir, leak, "0123456789abcdef", "disk full", "write ", "усечение: не удалось"} {
