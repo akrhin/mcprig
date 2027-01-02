@@ -230,9 +230,10 @@ func TestPreflightSkipsVariantsAndNull(t *testing.T) {
 }
 
 // Unknown keys stay out of the suggested call and are listed separately, with
-// the additionalProperties verdict in the text.
+// the additionalProperties verdict and known keys in the text.
 func TestPreflightExampleFiltersUnknownKeys(t *testing.T) {
 	const unknownLine = "неизвестные для этой схемы ключи (не в properties): filePath, name_path, symbol, task"
+	const knownLine = "Известные ключи: libraryName, query"
 	cases := []struct {
 		name       string
 		additional any
@@ -240,11 +241,14 @@ func TestPreflightExampleFiltersUnknownKeys(t *testing.T) {
 		notWant    []string
 	}{
 		{"additionalProperties false", false,
-			[]string{unknownLine, "additionalProperties: false", "апстрим"}, []string{"не объявляет"}},
+			[]string{unknownLine, "additionalProperties: false", knownLine, "Вызов отклонён локально"},
+			[]string{"уйдут", "в апстрим", "не объявляет"}},
 		{"additionalProperties true", true,
-			[]string{unknownLine, "не объявляет"}, []string{"апстрим их отклонит"}},
+			[]string{unknownLine, "additionalProperties: true", knownLine, "Вызов отклонён локально"},
+			[]string{"уйдут", "в апстрим"}},
 		{"additionalProperties не задано", nil,
-			[]string{unknownLine, "не объявляет"}, []string{"апстрим их отклонит"}},
+			[]string{unknownLine, "additionalProperties не задан", knownLine, "Вызов отклонён локально"},
+			[]string{"уйдут", "в апстрим"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -363,9 +367,14 @@ func TestPreflightRawJSONSchema(t *testing.T) {
 	if err == nil {
 		t.Fatal("строка вместо boolean обязана быть отказом")
 	}
-	for _, want := range []string{"неверный тип параметров", `"allow"`, "boolean", "extra", "апстрим"} {
+	for _, want := range []string{"неверный тип параметров", `"allow"`, "boolean", "extra", "Известные ключи: allow", "Вызов отклонён локально"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("отказ не содержит %q: %q", want, err.Error())
+		}
+	}
+	for _, bad := range []string{"уйдут", "в апстрим"} {
+		if strings.Contains(err.Error(), bad) {
+			t.Errorf("локальный отказ не должен содержать %q: %q", bad, err.Error())
 		}
 	}
 	if strings.Contains(err.Error(), "параметры неполные") {
@@ -495,36 +504,57 @@ func TestPreflightTypeErrorExampleUsesPlaceholder(t *testing.T) {
 	}
 }
 
-// An extra key alone in an open schema is not a preflight error: the call
-// reaches the upstream when additionalProperties is true or absent.
+// An extra key alone passes with additionalProperties:true; with declared
+// properties and no additionalProperties it is refused locally before the
+// upstream.
 func TestPreflightExtraKeyAlonePasses(t *testing.T) {
-	for _, tc := range []struct {
-		name       string
-		additional any
-	}{
-		{"additionalProperties true", true},
-		{"additionalProperties не задано", nil},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			var calls int32
-			cs := preflightManager(t, &calls, typedSchema(tc.additional))
-			res := call(t, cs, "invoke_command", map[string]any{
-				"server": "alpha", "command_name": "typed",
-				"parameters": map[string]any{"breakpoints": "[]", "extra": 1},
-			})
-			if res.IsError {
-				t.Fatalf("лишний ключ без других ошибок не должен отклоняться: %s", resultText(t, res))
-			}
-			if n := atomic.LoadInt32(&calls); n != 1 {
-				t.Fatalf("вызов дошёл до апстрима %d раз, want 1", n)
-			}
+	t.Run("additionalProperties true", func(t *testing.T) {
+		var calls int32
+		cs := preflightManager(t, &calls, typedSchema(true))
+		res := call(t, cs, "invoke_command", map[string]any{
+			"server": "alpha", "command_name": "typed",
+			"parameters": map[string]any{"breakpoints": "[]", "extra": 1},
 		})
-	}
+		if res.IsError {
+			t.Fatalf("лишний ключ при additionalProperties:true не должен отклоняться: %s", resultText(t, res))
+		}
+		if n := atomic.LoadInt32(&calls); n != 1 {
+			t.Fatalf("вызов дошёл до апстрима %d раз, want 1", n)
+		}
+	})
+
+	t.Run("additionalProperties не задано", func(t *testing.T) {
+		var calls int32
+		cs := preflightManager(t, &calls, typedSchema(nil))
+		res := call(t, cs, "invoke_command", map[string]any{
+			"server": "alpha", "command_name": "typed",
+			"parameters": map[string]any{"breakpoints": "[]", "extra": 1},
+		})
+		if !res.IsError {
+			t.Fatalf("лишний ключ в схеме с properties обязан отклоняться локально: %s", resultText(t, res))
+		}
+		text := resultText(t, res)
+		for _, want := range []string{
+			"неизвестные для этой схемы ключи (не в properties): extra",
+			"Известные ключи: breakpoints, count, flag, meta, ratio, tags",
+			"Вызов отклонён локально",
+		} {
+			if !strings.Contains(text, want) {
+				t.Errorf("отказ не содержит %q: %q", want, text)
+			}
+		}
+		if n := atomic.LoadInt32(&calls); n != 0 {
+			t.Fatalf("отказ дошёл до апстрима %d раз", n)
+		}
+	})
 }
 
-// The unknown-keys line carries the exact additionalProperties verdict.
+// The unknown-keys line carries the additionalProperties verdict, the known
+// keys and the local-refusal outcome.
 func TestPreflightAdditionalPropertiesVerdicts(t *testing.T) {
 	const unknownLine = "неизвестные для этой схемы ключи (не в properties): extra"
+	const knownLine = "Известные ключи: breakpoints, count, flag, meta, ratio, tags"
+	const suffix = knownLine + ". Вызов отклонён локально. Подсказка: проверьте имя параметра по списку известных ключей"
 	for _, tc := range []struct {
 		name       string
 		additional any
@@ -532,14 +562,14 @@ func TestPreflightAdditionalPropertiesVerdicts(t *testing.T) {
 		notWant    []string
 	}{
 		{"false", false,
-			unknownLine + ". additionalProperties: false — апстрим их отклонит",
-			[]string{"не объявляет", "additionalProperties: true", "уйдут как есть"}},
+			unknownLine + ". additionalProperties: false. " + suffix,
+			[]string{"не объявляет", "additionalProperties: true", "уйдут", "в апстрим"}},
 		{"true", true,
-			unknownLine + ". схема их не объявляет, но в апстрим они уйдут как есть (additionalProperties: true)",
-			[]string{"апстрим их отклонит", "additionalProperties: false"}},
+			unknownLine + ". additionalProperties: true. " + suffix,
+			[]string{"additionalProperties: false", "уйдут", "в апстрим"}},
 		{"не задано", nil,
-			unknownLine + ". схема их не объявляет, но в апстрим они уйдут как есть",
-			[]string{"апстрим их отклонит", "additionalProperties: true", "additionalProperties: false"}},
+			unknownLine + ". additionalProperties не задан. " + suffix,
+			[]string{"additionalProperties: true", "additionalProperties: false", "уйдут", "в апстрим"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var calls int32
@@ -555,8 +585,8 @@ func TestPreflightAdditionalPropertiesVerdicts(t *testing.T) {
 			if !strings.HasSuffix(text, tc.wantSuffix) {
 				t.Errorf("строка неизвестных ключей неверна: %q, want суффикс %q", text, tc.wantSuffix)
 			}
-			if tc.additional == true && strings.Count(text, "схема их не объявляет") != 1 {
-				t.Errorf("нейтральная фраза напечатана лишний раз: %q", text)
+			if tc.additional == true && strings.Count(text, "Вызов отклонён локально") != 1 {
+				t.Errorf("строка локального отказа напечатана лишний раз: %q", text)
 			}
 			for _, bad := range tc.notWant {
 				if strings.Contains(text, bad) {

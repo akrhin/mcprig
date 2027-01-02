@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -76,6 +77,51 @@ func TestLoadTransportToolOutBase(t *testing.T) {
 	}
 	if got := cfg.Transport.ToolOutBase; got != "http://192.0.2.10:9220" {
 		t.Fatalf("toolOutBase = %q", got)
+	}
+}
+
+func TestLoadTransportToolOutBaseRejectsUnsafe(t *testing.T) {
+	cases := []struct {
+		name   string
+		raw    string
+		secret []string
+	}{
+		{"userinfo", "https://leakuser:S3cr3tPass@panel.example", []string{"leakuser", "S3cr3tPass", "panel.example"}},
+		{"query", "https://panel.example?token=topsecret", []string{"topsecret", "panel.example", "token="}},
+		{"fragment", "https://panel.example/#fragsecret", []string{"fragsecret", "panel.example", "#"}},
+		{"bad scheme", "ftp://panel.example", []string{"ftp://", "panel.example"}},
+		{"empty query", "https://panel.example/?", []string{"panel.example", "?"}},
+		{"unparseable", "http://[::1", []string{"[::1", "http://"}},
+		{"unparseable with secret", "http://leakuser:parseSecret@[::1", []string{"parseSecret", "leakuser", "[::1"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			path := write(t, `{"servers":[],"transport":{"type":"http","port":9100,"authToken":"t","toolOutBase":`+strconv.Quote(tc.raw)+`}}`)
+			_, err := Load(path)
+			if err == nil || !strings.Contains(err.Error(), "transport.toolOutBase") {
+				t.Fatalf("Load(%q) = %v, want transport.toolOutBase error", tc.name, err)
+			}
+			msg := err.Error()
+			if strings.Contains(msg, tc.raw) {
+				t.Fatalf("error echoed raw value: %q", msg)
+			}
+			for _, sec := range tc.secret {
+				if strings.Contains(msg, sec) {
+					t.Fatalf("error leaked %q: %q", sec, msg)
+				}
+			}
+			for _, want := range []string{"transport.toolOutBase"} {
+				if !strings.Contains(msg, want) {
+					t.Fatalf("error lacks %q: %q", want, msg)
+				}
+			}
+		})
+	}
+	for _, raw := range []string{"http://192.0.2.10:9220", "https://panel.example:8443/base"} {
+		path := write(t, `{"servers":[],"transport":{"type":"http","port":9100,"authToken":"t","toolOutBase":`+strconv.Quote(raw)+`}}`)
+		if _, err := Load(path); err != nil {
+			t.Fatalf("valid toolOutBase %q rejected: %v", raw, err)
+		}
 	}
 }
 

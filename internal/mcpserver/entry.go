@@ -898,12 +898,16 @@ func (m *Manager) invokeCommand(ctx context.Context, req *mcp.CallToolRequest) (
 	if err != nil {
 		return earlyRefuse("strict_args", err)
 	}
+	// original держит ответ до усечения: конверт считает вложения и
+	// non_text_blocks по исходному результату, а не по обрезанному проводу.
+	var original *mcp.CallToolResult
+	var stages invokeStages
 	if wantEnv {
 		defer func() {
 			secrets := m.allSecrets()
 			srv := config.ScrubSecrets(in.Server, secrets)
 			cmd := config.ScrubSecrets(in.CommandName, secrets)
-			res = m.envelopeResult(srv, cmd, start, res, err)
+			res = m.envelopeResultStages(srv, cmd, start, stages, res, original, err)
 		}()
 	}
 	if tooLongServer {
@@ -913,7 +917,7 @@ func (m *Manager) invokeCommand(ctx context.Context, req *mcp.CallToolRequest) (
 		return earlyRefuse("invalid_args", errors.New("command_name слишком длинный (максимум 512 байт)"))
 	}
 	if in.Command != "" && in.Command != in.CommandName {
-		return earlyRefuse("invalid_args", errors.New("укажите command_name (или command)"))
+		return earlyRefuse("invalid_args", errors.New("command и command_name должны совпадать"))
 	}
 	if in.Server == "" {
 		return earlyRefuse("invalid_args", errors.New("server обязателен"))
@@ -957,7 +961,7 @@ func (m *Manager) invokeCommand(ctx context.Context, req *mcp.CallToolRequest) (
 		return refuse(reason, errors.New(config.ScrubSecrets(err.Error(), m.allSecrets())))
 	}
 	if rest != "" {
-		return m.invokeNestedAt(ctx, callCtx, req, e, rest, in, maxBytes, start)
+		return m.invokeNestedAt(ctx, callCtx, req, e, rest, in, maxBytes, start, &original, &stages)
 	}
 	// Снимок конфига сервера на весь вызов: если перезагрузка подменит его
 	// посередине, вызов дорабатывает по снимку, а не смешивает два конфига.
@@ -1011,6 +1015,9 @@ func (m *Manager) invokeCommand(ctx context.Context, req *mcp.CallToolRequest) (
 	if err := preflightError(srv.Name, in.CommandName, inputSchemaOf(tool), in.Parameters); err != nil {
 		return refuse("preflight", errors.New(config.ScrubSecrets(err.Error(), m.allSecrets())))
 	}
+	if err := m.checkToolOutMarkerBudget(callCtx, maxBytes); err != nil {
+		return refuse("invalid_args", err)
+	}
 	// Лимит — после локальных проверок: отказ по аргументам или политике не
 	// должен съедать бюджет ключа, а до апстрима он всё равно не доходит.
 	if err := m.throttle(callCtx, srv.Name, in.CommandName); err != nil {
@@ -1041,7 +1048,9 @@ func (m *Manager) invokeCommand(ctx context.Context, req *mcp.CallToolRequest) (
 		}
 		return refuse("slot_timeout", fmt.Errorf("нет свободного слота для %s/%s: %w", srv.Name, in.CommandName, werr))
 	}
+	upstreamStart := time.Now()
 	res, err = m.callWithRetry(callCtx, label, e, in.CommandName, args)
+	stages = invokeStages{upstreamStart: upstreamStart, upstreamDur: time.Since(upstreamStart)}
 	if err != nil {
 		if budgetExpired(callCtx, err) {
 			// Начатый вызов уже записан (startedError); несостоявшийся dial
@@ -1061,6 +1070,7 @@ func (m *Manager) invokeCommand(ctx context.Context, req *mcp.CallToolRequest) (
 	if res == nil {
 		return res, nil
 	}
+	original = res
 	res, err = m.truncateResult(callCtx, res, maxBytes)
 	if err != nil {
 		return res, err
@@ -1076,10 +1086,10 @@ func (m *Manager) invokeCommand(ctx context.Context, req *mcp.CallToolRequest) (
 func (m *Manager) invokeNested(ctx context.Context, req *mcp.CallToolRequest, e *entry, rest string, in invokeCommandInput, maxBytes int) (*mcp.CallToolResult, error) {
 	callCtx, cancel := m.callCtxFor(ctx, in.TimeoutMs)
 	defer cancel()
-	return m.invokeNestedAt(ctx, callCtx, req, e, rest, in, maxBytes, time.Now())
+	return m.invokeNestedAt(ctx, callCtx, req, e, rest, in, maxBytes, time.Now(), nil, nil)
 }
 
-func (m *Manager) invokeNestedAt(ctx, callCtx context.Context, req *mcp.CallToolRequest, e *entry, rest string, in invokeCommandInput, maxBytes int, start time.Time) (*mcp.CallToolResult, error) {
+func (m *Manager) invokeNestedAt(ctx, callCtx context.Context, req *mcp.CallToolRequest, e *entry, rest string, in invokeCommandInput, maxBytes int, start time.Time, original **mcp.CallToolResult, stages *invokeStages) (*mcp.CallToolResult, error) {
 	label := labelOf(ctx, req)
 	full := e.server().Name + "/" + rest
 	tool := in.CommandName
@@ -1154,6 +1164,9 @@ func (m *Manager) invokeNestedAt(ctx, callCtx context.Context, req *mcp.CallTool
 			return refuse("preflight", errors.New(config.ScrubSecrets(err.Error(), m.allSecrets())))
 		}
 	}
+	if err := m.checkToolOutMarkerBudget(callCtx, maxBytes); err != nil {
+		return refuse("invalid_args", err)
+	}
 	// Бакет — по полному пути: root/"<rest>/<tool>" даёт ключ root/child/tool.
 	if err := m.throttle(callCtx, srv.Name, rest+"/"+tool); err != nil {
 		return refuse("rate_limit", err)
@@ -1183,6 +1196,9 @@ func (m *Manager) invokeNestedAt(ctx, callCtx context.Context, req *mcp.CallTool
 	innerMs := remainingTimeoutMs(callCtx)
 	callStart := time.Now()
 	res, err := m.nestedInvoke(callCtx, e, rest, tool, in.Parameters, maxAllowedBytes, innerMs)
+	if stages != nil {
+		*stages = invokeStages{upstreamStart: callStart, upstreamDur: time.Since(callStart)}
+	}
 	// До recordNestedCall: восстановленный хвост тоже проходит через scrubSecrets.
 	res = m.restoreNestedAnswer(callCtx, e, res)
 	res, err = m.recordNestedCall(callCtx, label, e, full, tool, callStart, res, err)
@@ -1203,6 +1219,9 @@ func (m *Manager) invokeNestedAt(ctx, callCtx context.Context, req *mcp.CallTool
 	}
 	if res == nil {
 		return res, nil
+	}
+	if original != nil {
+		*original = res
 	}
 	res, err = m.truncateResult(callCtx, res, maxBytes)
 	if err != nil {

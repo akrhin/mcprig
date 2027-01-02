@@ -232,8 +232,9 @@ func TestP6R10HTTPDumpKindHeader(t *testing.T) {
 
 // R10 item 2 + item 5: a real nested inner->outer raw fallback restores typed
 // structure/attachment (observable on direct restore of the inner cut), the
-// outer raw dump has the .raw sidecar, and the raw fallback does NOT set
-// _meta["mcprig/tool-out"] while an ordinary text spill DOES.
+// outer raw dump has the .raw sidecar, and both raw fallback and ordinary text
+// spill set their own _meta["mcprig/tool-out"] pointer (M-05) — the outer one
+// must never carry the inner path/token.
 func TestP6R10NestedE2EMetadataDifference(t *testing.T) {
 	dir := t.TempDir()
 	dumpDir(t, dir)
@@ -274,8 +275,19 @@ func TestP6R10NestedE2EMetadataDifference(t *testing.T) {
 	if _, err := os.Stat(toolout.RawPath(innerLocal)); err != nil {
 		t.Fatalf("inner raw dump sidecar missing: %v", err)
 	}
-	if _, hasMeta := innerRes.Meta[toolOutMetaKey]; hasMeta {
-		t.Fatalf("inner raw fallback unexpectedly set %s", toolOutMetaKey)
+	innerPtr, hasMeta := innerRes.Meta[toolOutMetaKey].(map[string]any)
+	if !hasMeta {
+		t.Fatalf("inner raw fallback lost own %s", toolOutMetaKey)
+	}
+	innerPtrLocal, _ := innerPtr["local_path"].(string)
+	innerRef, _ := innerPtr["ref"].(string)
+	q := strings.Index(innerRef, "?t=")
+	if innerPtrLocal == "" || innerPtrLocal != innerLocal || q < 0 {
+		t.Fatalf("inner raw pointer without path/ref token: %#v (marker path %q)", innerPtr, innerLocal)
+	}
+	innerToken := innerRef[q+3:]
+	if innerToken == "" {
+		t.Fatalf("inner raw pointer empty token: %#v", innerPtr)
 	}
 	restored := (&Manager{}).restoreNestedAnswer(context.Background(), newEntry(stdio("infra")), innerRes)
 	root, ok := restored.StructuredContent.(map[string]any)
@@ -287,7 +299,8 @@ func TestP6R10NestedE2EMetadataDifference(t *testing.T) {
 	}
 
 	// Outer raw fallback: wire text, no mojibake; outer dump has .raw sidecar,
-	// typed structure and attachment, and no mcprig/tool-out meta.
+	// typed structure and attachment, and its own mcprig/tool-out pointer
+	// (never the inner path/token).
 	res := call(t, cs, "invoke_command", map[string]any{
 		"server": "infra/mixed", "command_name": "raw", "maxBytes": 65536,
 	})
@@ -297,20 +310,34 @@ func TestP6R10NestedE2EMetadataDifference(t *testing.T) {
 	if got := p6R7ImageBytes(t, res); got != "" {
 		t.Fatalf("outer raw wire unexpectedly carries attachment: %d", len(got))
 	}
-	if _, hasMeta := res.Meta[toolOutMetaKey]; hasMeta {
-		t.Fatalf("outer raw fallback set %s; typed restore expected (text spill sets it)", toolOutMetaKey)
-	}
 	text := resultText(t, res)
 	if !strings.Contains(text, "[обрезано:") {
 		t.Fatalf("outer raw text marker missing: %.200s", text)
 	}
 	outerLocal := dumpPath(t, text)
+	outerPtr, ok := res.Meta[toolOutMetaKey].(map[string]any)
+	if !ok {
+		t.Fatalf("outer raw fallback lost own %s: %#v", toolOutMetaKey, res.Meta)
+	}
+	if lp, _ := outerPtr["local_path"].(string); lp != outerLocal || lp == innerLocal {
+		t.Fatalf("outer raw pointer local_path = %q, want %q (inner %q)", lp, outerLocal, innerLocal)
+	}
+	outerPtrJSON, err := json.Marshal(res.Meta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(outerPtrJSON), innerToken) || strings.Contains(text, innerToken) {
+		t.Fatalf("outer raw response leaked inner token %q: meta=%s text=%.200s", innerToken, outerPtrJSON, text)
+	}
 	rawDump, err := os.ReadFile(outerLocal)
 	if err != nil {
 		t.Fatalf("read outer raw dump %s: %v", outerLocal, err)
 	}
 	if strings.Contains(string(rawDump), `"_mcprig_raw_result"`) {
 		t.Fatalf("outer raw dump carries marker in JSON: %.120s", rawDump)
+	}
+	if strings.Contains(string(rawDump), innerToken) || strings.Contains(string(rawDump), innerLocal) {
+		t.Fatalf("outer raw dump leaked inner token/path: %.200s", rawDump)
 	}
 	kind, err := os.ReadFile(toolout.RawPath(outerLocal))
 	if err != nil || strings.TrimSpace(string(kind)) != toolout.RawDumpKind {

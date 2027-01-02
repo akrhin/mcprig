@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -233,7 +234,13 @@ func (m *Manager) invokeMany(ctx context.Context, req *mcp.CallToolRequest) (*mc
 			out[i].Error = scrubErrorText(out[i].Error, secrets)
 		}
 	}
-	res, err := jsonResult(out)
+	// Потолок веера — maxAllowedBytes, как у одного вызова: восемь ответов по
+	// maxBytes иначе отдали бы до 8 МиБ. При превышении сокращаются значения
+	// result (затем error) отдельных элементов: полный текст элемента уходит
+	// в tool-out дамп, а на проводе остаётся маркер со ссылкой на него. Сам
+	// ответ веера всегда остаётся валидным JSON-массивом записей manyAnswer,
+	// поэтому ok/error/ms/server/command_name элементов не теряются.
+	res, err := m.capManyBatch(ctx, out, maxAllowedBytes)
 	if err != nil {
 		return res, err
 	}
@@ -248,20 +255,371 @@ func (m *Manager) invokeMany(ctx context.Context, req *mcp.CallToolRequest) (*mc
 	if len(out) > 0 && failed == len(out) {
 		res.IsError = true
 	}
-	// Потолок веера — maxAllowedBytes, как у одного вызова: восемь ответов по
-	// maxBytes иначе отдали бы до 8 МиБ, а полный веер лёг бы в выгрузку,
-	// которую клиент не увидит. Сборный JSON-текст веера (jsonResult без
-	// StructuredContent) при превышении режется текстовым префиксом по границе
-	// UTF-8/слова с маркером [обрезано: ...] и полным текстом в файле спила —
-	// урезанный вывод веера целиком не является валидным JSON; записи result
-	// отдельных structured-инструментов при этом несут урезанный
-	// structuredContent объект.
-	if res, err = m.truncateResult(ctx, res, maxAllowedBytes); err != nil {
-		return res, err
-	}
 	// Бюджет веера — фактический предел слота и очереди: с ним агент
 	// сравнивает всю пачку, у элементов свой timeout_ms.
 	return withTimeoutMeta(res, budget), nil
+}
+
+const (
+	// manySpillPreview — сколько байт result/error элемента остаётся на
+	// проводе перед маркером; полный текст лежит в дампе.
+	manySpillPreview = 512
+	// manySpillMin — поля короче не сокращаем: маркер с превью вышел бы
+	// длиннее исходного значения.
+	manySpillMin = 2 * manySpillPreview
+)
+
+const (
+	// manyPrettyMaxDepth limits MarshalIndent to shallow batches: deeply
+	// nested compact JSON would allocate huge indentation for no value. Over
+	// the cap the batch is measured and serialized compactly throughout.
+	manyPrettyMaxDepth = 12
+	// manySpillNoPointerNotice is the last-resort bounded marker when even the
+	// short relative pointer does not fit the replacement budget.
+	manySpillNoPointerNotice = "\n[обрезано: результат выгружен; указатель опущен из-за лимита ответа]"
+	// manySpillFailureNotice is the neutral bounded marker when the dump write
+	// failed; it never carries system error text or paths.
+	manySpillFailureNotice = "\n[обрезано: результат выгружен не полностью — выгрузка недоступна]"
+	// manyErrorAttachmentNotice replaces a failed cut/spill of an isError
+	// result that carried attachments, keeping ok:false and the error text.
+	manyErrorAttachmentNotice = "\n[обрезано: результат ошибки не удалось сохранить — вложение недоступно]"
+)
+
+// jsonMaxDepth returns the maximum bracket nesting of a JSON document without
+// allocating, so callers can skip expensive pretty printing for deep values.
+func jsonMaxDepth(data []byte) int {
+	depth, max := 0, 0
+	inString, escaped := false, false
+	for _, b := range data {
+		if inString {
+			if escaped {
+				escaped = false
+				continue
+			}
+			switch b {
+			case '\\':
+				escaped = true
+			case '"':
+				inString = false
+			}
+			continue
+		}
+		switch b {
+		case '"':
+			inString = true
+		case '{', '[':
+			depth++
+			if depth > max {
+				max = depth
+			}
+		case '}', ']':
+			depth--
+		}
+	}
+	return max
+}
+
+// capManyBatch builds the single-text JSON array answer within maxAllowedBytes.
+// Normal batches that fit keep the pretty jsonResult format (shallow ones);
+// over the cap the wire form is compact json.Marshal and elements are spilled
+// there, measured in the same compact representation, so deep nesting cannot
+// cause repeated giant MarshalIndent allocations. While over the cap, the
+// largest element result (then error) is dumped to tool-out and replaced by a
+// marker bounded to the cap; an oversized full marker degrades to a short
+// relative pointer+token, and only if even that cannot fit to the honest
+// no-pointer notice. If still over, the largest remaining full markers degrade
+// to those short pointers (or the notice when no pointer exists) while every
+// status stays on the wire. A failed dump write never turns the batch into a
+// tool error. If only status fields remain the valid JSON array is the floor.
+// Downstream calls are never repeated here.
+func (m *Manager) capManyBatch(ctx context.Context, out []manyAnswer, maxAllowedBytes int) (*mcp.CallToolResult, error) {
+	compact, err := json.Marshal(out)
+	if err != nil {
+		return errResult(err)
+	}
+	textOnly := func(text string) *mcp.CallToolResult {
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}}
+	}
+	if len(compact) <= maxAllowedBytes {
+		text := string(compact)
+		if jsonMaxDepth(compact) <= manyPrettyMaxDepth {
+			pretty, err := json.MarshalIndent(out, "", "  ")
+			if err != nil {
+				return errResult(err)
+			}
+			if len(pretty) <= maxAllowedBytes {
+				text = string(pretty)
+			}
+		}
+		return textOnly(text), nil
+	}
+	data := compact
+	// A replacement may use up to the whole cap so a full marker keeps its
+	// pointer/token while it can still fit the wire; the degrade pass below
+	// shrinks only what the cap cannot hold.
+	replacementLimit := maxAllowedBytes
+	if replacementLimit < 512 {
+		replacementLimit = 512
+	}
+	spilledResult := make([]bool, len(out))
+	spilledError := make([]bool, len(out))
+	shortResult := make([]string, len(out))
+	shortError := make([]string, len(out))
+	// pick returns the largest unspilled candidate at least minSize bytes in
+	// the wire representation, preferring result fields over error fields.
+	pick := func(minSize int) (idx int, isErr bool, ok bool) {
+		idx, size := -1, 0
+		for i := range out {
+			if spilledResult[i] || out[i].Result == nil {
+				continue
+			}
+			raw, err := json.Marshal(out[i].Result)
+			if err != nil || len(raw) < minSize || len(raw) <= size {
+				continue
+			}
+			idx, size = i, len(raw)
+		}
+		if idx >= 0 {
+			return idx, false, true
+		}
+		for i := range out {
+			if spilledError[i] || len(out[i].Error) < minSize || len(out[i].Error) <= size {
+				continue
+			}
+			idx, size = i, len(out[i].Error)
+		}
+		return idx, true, idx >= 0
+	}
+	boundedReplacement := func(raw, short string, spillErr error) string {
+		if spillErr != nil {
+			return manySpillFailureNotice
+		}
+		if len(raw) <= replacementLimit {
+			return raw
+		}
+		if short != "" && len(short) <= replacementLimit {
+			return short
+		}
+		return manySpillNoPointerNotice
+	}
+	for round := 0; len(data) > maxAllowedBytes && round < 2*len(out)+2; round++ {
+		idx, isErr, ok := pick(manySpillMin)
+		if !ok {
+			// No big field left: shorten any remaining value, even a small one,
+			// rather than return an unfitted array.
+			idx, isErr, ok = pick(1)
+		}
+		if !ok {
+			break
+		}
+		if isErr {
+			replacement, spillErr := m.spillManyText(ctx, out[idx].Error)
+			shortError[idx] = replacement.short
+			out[idx].Error = boundedReplacement(replacement.full, replacement.short, spillErr)
+			spilledError[idx] = true
+		} else {
+			replacement, spillErr := m.spillManyValue(ctx, out[idx].Result)
+			shortResult[idx] = replacement.short
+			out[idx].Result = boundedReplacement(replacement.full, replacement.short, spillErr)
+			spilledResult[idx] = true
+		}
+		if data, err = json.Marshal(out); err != nil {
+			return errResult(err)
+		}
+	}
+	// Degrade in two stages: first replace the largest full markers with their
+	// short origin+canonical-path pointer+token; only if the array is still
+	// over the cap, replace remaining fields with the honest no-pointer notice.
+	// Statuses stay on the wire and the array remains valid JSON.
+	var degradeErr error
+	degradeFields := func(useShort bool) {
+		degradedResult := make([]bool, len(out))
+		degradedError := make([]bool, len(out))
+		for pass := 0; degradeErr == nil && len(data) > maxAllowedBytes && pass < 2*len(out)+2; pass++ {
+			idx, bestSize, isErr := -1, 0, false
+			var bestTarget string
+			consider := func(i int, err bool) {
+				if (err && degradedError[i]) || (!err && degradedResult[i]) {
+					return
+				}
+				if !err && out[i].Result == nil {
+					return
+				}
+				if err && out[i].Error == "" {
+					return
+				}
+				target := manySpillNoPointerNotice
+				if useShort {
+					if err {
+						if shortError[i] == "" {
+							return
+						}
+						target = shortError[i]
+					} else {
+						if shortResult[i] == "" {
+							return
+						}
+						target = shortResult[i]
+					}
+				}
+				var raw []byte
+				var marshalErr error
+				if err {
+					raw, marshalErr = json.Marshal(out[i].Error)
+				} else {
+					raw, marshalErr = json.Marshal(out[i].Result)
+				}
+				if marshalErr != nil {
+					return
+				}
+				targetRaw, _ := json.Marshal(target)
+				if len(raw) <= len(targetRaw) || len(raw) <= bestSize {
+					return
+				}
+				idx, bestSize, isErr, bestTarget = i, len(raw), err, target
+			}
+			for i := range out {
+				consider(i, false)
+			}
+			if idx < 0 {
+				for i := range out {
+					consider(i, true)
+				}
+			}
+			if idx < 0 {
+				break
+			}
+			if isErr {
+				out[idx].Error = bestTarget
+				degradedError[idx] = true
+			} else {
+				out[idx].Result = bestTarget
+				degradedResult[idx] = true
+			}
+			if data, degradeErr = json.Marshal(out); degradeErr != nil {
+				return
+			}
+		}
+	}
+	degradeFields(true)
+	if degradeErr != nil {
+		return errResult(degradeErr)
+	}
+	degradeFields(false)
+	if degradeErr != nil {
+		return errResult(degradeErr)
+	}
+	// Floor: if every element candidate was already shortened and the array is
+	// still over the cap (bounded status fields only), keep the valid JSON
+	// array with all statuses rather than fail the batch.
+	return textOnly(string(data)), nil
+}
+
+// manySpillPair holds a full marker and, when a bounded pointer is available,
+// the origin+canonical-path variant that keeps that pointer and token.
+type manySpillPair struct {
+	full  string
+	short string
+}
+
+// manySpillDump writes payload to a text dump and locates it for the caller.
+func (m *Manager) spillManyDump(ctx context.Context, payload []byte) (toolOutTarget, string, string, error) {
+	path, token, err := spillOverLimit(ctx, payload, 0)
+	if err != nil {
+		return toolOutTarget{}, "", "", err
+	}
+	return m.locateToolOut(ctx, path, token), path, token, nil
+}
+
+// maxManyShortRef bounds the origin+canonical-path+token short pointer: it is
+// meant to fit bounded markers, so an absurd/unparseable/very long base (or a
+// filesystem path) falls back to the honest no-pointer notice instead.
+const maxManyShortRef = 4096
+
+// manyShortRef builds the bounded pointer from the same set id, dump name and
+// token that toolOutURL uses. For HTTP it keeps the full origin (scheme://host,
+// path prefix preserved) so MCP and /tool-out origins cannot diverge; only when
+// no valid origin can be carried does it return empty, which makes the caller
+// emit the honest no-pointer notice. Token/auth checks are unchanged.
+func (m *Manager) manyShortRef(ctx context.Context, target toolOutTarget, path, token string) string {
+	if path == "" || token == "" {
+		return ""
+	}
+	if !target.httpURL {
+		if target.ref == "" || len(target.ref) > maxManyShortRef {
+			return ""
+		}
+		return target.ref
+	}
+	base := m.toolOutBase(ctx)
+	if base == "" {
+		return ""
+	}
+	u, err := url.Parse(base)
+	if err != nil || u.Opaque != "" || u.RawQuery != "" || u.Fragment != "" || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return ""
+	}
+	ref := base + canonicalToolOutPath(m.SetID, path, token)
+	if len(ref) > maxManyShortRef {
+		return ""
+	}
+	return ref
+}
+
+func manyShortMarker(ref string, total int64) func(int) string {
+	if ref == "" {
+		return nil
+	}
+	return func(cut int) string {
+		return fmt.Sprintf("\n[обрезано: %d из %d байт, полный ответ — %s]", cut, total, ref)
+	}
+}
+
+func spillManyPair(s string, ok bool, target toolOutTarget, path string, total int64, shortRef string) manySpillPair {
+	marker := target.marker(path, total)
+	shortMarker := manyShortMarker(shortRef, total)
+	if !ok {
+		pair := manySpillPair{full: marker(0)}
+		if shortMarker != nil {
+			pair.short = shortMarker(0)
+		}
+		return pair
+	}
+	preview, _ := fitCut(s, manySpillPreview, marker, true)
+	pair := manySpillPair{full: preview}
+	if shortMarker != nil {
+		shortPreview, _ := fitCut(s, manySpillPreview, shortMarker, true)
+		pair.short = shortPreview
+	}
+	return pair
+}
+
+// spillManyValue spills a full element result: text keeps a head preview
+// before the marker, other values (structured objects, raw CallToolResult)
+// are dumped as JSON and replaced by the marker alone. Both the full marker
+// and a short origin+canonical-path pointer variant are returned so
+// capManyBatch can keep a usable pointer even when the full base is too long.
+func (m *Manager) spillManyValue(ctx context.Context, value any) (manySpillPair, error) {
+	var payload []byte
+	var err error
+	s, isText := value.(string)
+	if isText {
+		payload = []byte(s)
+	} else {
+		if payload, err = json.Marshal(value); err != nil {
+			return manySpillPair{}, err
+		}
+	}
+	target, path, token, err := m.spillManyDump(ctx, payload)
+	if err != nil {
+		return manySpillPair{}, err
+	}
+	shortRef := m.manyShortRef(ctx, target, path, token)
+	return spillManyPair(s, isText, target, path, int64(len(payload)), shortRef), nil
+}
+
+func (m *Manager) spillManyText(ctx context.Context, text string) (manySpillPair, error) {
+	return m.spillManyValue(ctx, text)
 }
 
 // parseManyCalls validates every call before anything runs: a malformed entry
@@ -288,7 +646,7 @@ func parseManyCalls(raw []json.RawMessage) ([]manyCall, error) {
 		if calls[i].CommandName == "" {
 			calls[i].CommandName = calls[i].Command
 		} else if calls[i].Command != "" && calls[i].Command != calls[i].CommandName {
-			return nil, fmt.Errorf("calls[%d]: укажите command_name (или command)", i)
+			return nil, fmt.Errorf("calls[%d]: command и command_name должны совпадать", i)
 		}
 		if calls[i].CommandName == "" {
 			return nil, fmt.Errorf("calls[%d]: укажите command_name (или command)", i)
@@ -377,6 +735,10 @@ func (m *Manager) runManyCallAt(base, ctx context.Context, label string, e *entr
 		record("preflight", scrubbed)
 		return scrubbed
 	}
+	if err := m.checkToolOutMarkerBudget(ctx, maxBytes); err != nil {
+		record("invalid_args", err)
+		return err
+	}
 	// Лимит — после локальных проверок, как у invoke_command: отказ по
 	// аргументам или политике не должен съедать бюджет ключа.
 	if err := m.throttle(ctx, srv.Name, c.CommandName); err != nil {
@@ -406,6 +768,7 @@ func (m *Manager) runManyCallAt(base, ctx context.Context, label string, e *entr
 		return nil
 	}
 	if res.IsError {
+		ans.Result = m.errorResultAnswer(ctx, res, maxBytes)
 		return errors.New(resultMessage(res))
 	}
 	value, err := m.unpackResult(ctx, res, maxBytes)
@@ -415,6 +778,23 @@ func (m *Manager) runManyCallAt(base, ctx context.Context, label string, e *entr
 	ans.OK = true
 	ans.Result = value
 	return nil
+}
+
+// errorResultAnswer keeps ok:false and the error text for a downstream
+// isError, and when the error result carries non-text blocks preserves a
+// bounded result with the block (same shape as a success unpack) instead of
+// losing it to result:null. Plain text-only errors stay nil.
+func (m *Manager) errorResultAnswer(ctx context.Context, res *mcp.CallToolResult, maxBytes int) any {
+	if res == nil || len(nonTextContent(res.Content)) == 0 {
+		return nil
+	}
+	value, err := m.unpackResult(ctx, res, maxBytes)
+	if err != nil {
+		// A failed cut/spill must not silently erase the attachment: the
+		// element keeps ok:false and its error, plus this bounded notice.
+		return manyErrorAttachmentNotice
+	}
+	return value
 }
 
 // runManyNested — один путевой вызов пачки: те же права, карантин, preflight и
@@ -487,6 +867,10 @@ func (m *Manager) runManyNested(base, ctx context.Context, label string, e *entr
 			return scrubbed
 		}
 	}
+	if err := m.checkToolOutMarkerBudget(ctx, maxBytes); err != nil {
+		record("invalid_args", err)
+		return err
+	}
 	if err := m.throttle(ctx, srv.Name, rest+"/"+c.CommandName); err != nil {
 		record("rate_limit", err)
 		return err
@@ -516,6 +900,7 @@ func (m *Manager) runManyNested(base, ctx context.Context, label string, e *entr
 		return nil
 	}
 	if res.IsError {
+		ans.Result = m.errorResultAnswer(ctx, res, maxBytes)
 		return errors.New(resultMessage(res))
 	}
 	value, err := m.unpackResult(ctx, res, maxBytes)

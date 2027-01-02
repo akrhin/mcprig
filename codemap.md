@@ -36,7 +36,7 @@ Two processes come out of one `main`:
   tool descriptor is denied, sandbox failure denies, unreadable lock file denies
   (`internal/toollock/codemap.md`, `internal/sandbox/codemap.md`).
 - Panel and set never share memory — reload is a file plus a nonce plus a signal
-  (`internal/manager/runtime.go:861`, with a refcounted per-set lock and process
+  (`internal/manager/runtime.go:958`, with a refcounted per-set lock and process
 generation so delete/recreate of one id cannot race); on Windows SIGHUP is unavailable and
   reload is reported as `restartNeeded:["process"]` (config applies at next start).
 - OS primitives — exclusive file locks (`LockFileEx` on Windows), file identity

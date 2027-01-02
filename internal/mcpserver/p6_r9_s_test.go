@@ -99,8 +99,12 @@ func TestP6R9NestedSmallStructuredAttachmentTypedRestore(t *testing.T) {
 	if err != nil || strings.TrimSpace(string(kind)) != toolout.RawDumpKind {
 		t.Fatalf("outer dump sidecar kind = %q err=%v", kind, err)
 	}
-	if _, hasMeta := res.Meta[toolOutMetaKey]; hasMeta {
-		t.Fatalf("raw fallback outer wire set %s; typed restore expected (text spill sets it): %#v", toolOutMetaKey, res.Meta)
+	outerPtr, ok := res.Meta[toolOutMetaKey].(map[string]any)
+	if !ok {
+		t.Fatalf("raw fallback outer wire lost own %s: %#v", toolOutMetaKey, res.Meta)
+	}
+	if lp, _ := outerPtr["local_path"].(string); lp != local {
+		t.Fatalf("raw fallback outer pointer local_path = %q, want %q", lp, local)
 	}
 	var dumped mcp.CallToolResult
 	if err := json.Unmarshal(raw, &dumped); err != nil {

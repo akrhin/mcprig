@@ -261,8 +261,8 @@ func TestNestedSpillMetaRawAndUncut(t *testing.T) {
 		if !strings.Contains(text, "[обрезано: ") {
 			t.Fatalf("raw fallback: expected text cut marker, got %.120q", text)
 		}
-		if _, ok := out.Meta[toolOutMetaKey]; ok {
-			t.Errorf("raw fallback: inner %q survived: %#v", toolOutMetaKey, out.Meta[toolOutMetaKey])
+		if _, ok := out.Meta[toolOutMetaKey].(map[string]any); !ok {
+			t.Errorf("raw fallback: lost own %q pointer: %#v", toolOutMetaKey, out.Meta)
 		}
 		meta := nestedSpillMetaRaw(t, out)
 		for _, forbidden := range []string{nestedSpillInnerToken, "/inner/", "local_path"} {
@@ -270,7 +270,7 @@ func TestNestedSpillMetaRawAndUncut(t *testing.T) {
 				t.Errorf("raw fallback: _meta contains %q: %s", forbidden, meta)
 			}
 		}
-		nestedSpillAssertNoInnerLeak(t, out, "raw_fallback", false)
+		nestedSpillAssertNoInnerLeak(t, out, "raw_fallback", true)
 	})
 
 	t.Run("uncut restored text fits", func(t *testing.T) {

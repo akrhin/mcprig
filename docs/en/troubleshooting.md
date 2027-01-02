@@ -156,33 +156,54 @@ built-in TLS: keep the panel behind a proxy.
 ## 10. The answer came back cut
 
 **Symptom.** The result ends with `[обрезано: 32672 из 149873 байт, ...]` — for
-a local client, for example, `[обрезано: 32672 из 149873 байт, локальный файл
-— /home/user/.local/state/mcprig/sets/main/tool-out/1f3c9a2b7d4e5f60.txt,
-полный ответ —
+a local client, for example, `[обрезано: 32672 из 149873 байт, URL:
+Authorization: Bearer <ключ набора> + ?t=<токен t>, локальный файл —
+/home/user/.local/state/mcprig/sets/main/tool-out/1f3c9a2b7d4e5f60.txt, полный
+ответ —
 http://192.0.2.10:9220/tool-out/main/1f3c9a2b7d4e5f60?t=3c7e9a1b5d2f4e6a8c0b1d3f5a7e9c2d]`;
-a remote HTTP client sees `…, полный ответ — <URL>]` (or `полный ответ
-недоступен удалённому клиенту` for an open set with no URL). A structured cut
-carries its metadata in `_mcprig_truncated` inside `StructuredContent`
-(`original_bytes`, `returned_items`, `total_items`, `ref`, and `local_path` for
-a local client); a structured answer that does not fit its skeleton falls back
-to text (`StructuredContent: nil`) with the `[обрезано: …]` marker and the full
-compact JSON in the spill file.
+a remote HTTP client sees `…, URL: Authorization: Bearer <ключ набора> +
+?t=<токен t>, полный ответ — <URL>]` (or `полный ответ недоступен удалённому
+клиенту` for an open set with no URL). A structured cut carries its metadata in
+`_mcprig_truncated` inside `StructuredContent` (`original_bytes`,
+`returned_items`, `total_items`, `ref`, and `local_path` for a local client); a
+structured answer that does not fit its skeleton falls back to text
+(`StructuredContent: nil`) with the `[обрезано: …]` marker and the full compact
+JSON (or full raw dump for a mixed result) in the spill file. Every spill —
+text, mixed fallback and raw fallback for non-text content — also carries one
+machine-readable pointer in `_meta["mcprig/tool-out"]`: `original_bytes`,
+`kept_bytes`, `local_path` for local clients only, `ref` when reachable, and for
+an HTTP URL `url` (equal to `ref`) plus `auth` (`Authorization: Bearer <ключ
+набора> + ?t=<токен выгрузки>`); with `envelope: true` the same object is copied
+into the envelope field `tool_out` (absent when nothing was cut), and the real
+set key never appears in a marker or pointer.
 
-**Cause.** `maxBytes` defaults to 32768 (`invoke_command` and `invoke_many`;
-`list_commands` and `describe_commands` cut nothing without it), so a large
-answer is cut and the full one is written to `tool-out/`: the original text for
-a text-only answer (or a large text `Content` beside a fitting
+**Cause.** `maxBytes` defaults to 32768 (`invoke_command`, `invoke_many`,
+`read_resource` and `get_prompt`; the catalog tools `list_commands`,
+`describe_commands`, `list_resources` and `list_prompts` cut nothing without
+it), so a large answer is cut and the full one is written to `tool-out/`: the
+original text for a text-only answer (or a large text `Content` beside a fitting
 `structuredContent`), or the full compact JSON of `structuredContent` for a
-structured cut. The cap counts the payload — the returned text including marker,
-or the compact JSON of the returned `structuredContent` — not the whole
-JSON-RPC envelope on the wire. The marker counts toward `maxBytes`, so the kept
-head is shorter than `maxBytes` (32672 of 32768 with a typical local path); for
-a structured cut the `_mcprig_truncated` metadata likewise counts.
+structured cut. An explicit `maxBytes` must be 256 to 1048576 (`0` means the
+default for payload calls and no cap for catalogs): a positive value below 256
+is refused before anything runs (`maxBytes: минимум 256 байт; 0 = по умолчанию
+(каталоги — без лимита)`), as are a negative value (`maxBytes: не может быть
+отрицательным`) and one above 1048576 (`maxBytes: допустимо не больше 1048576
+байт`). The cap counts the payload — the returned text including marker, or the
+compact JSON of the returned `structuredContent` — not the whole JSON-RPC
+envelope on the wire. The marker counts toward `maxBytes`, so the kept head is
+shorter than `maxBytes` (32672 of 32768 with a typical local path); for a
+structured cut the `_mcprig_truncated` metadata likewise counts. If a long
+`toolOutBase` URL does not fit even with the compact marker at 256, the call
+fails explicitly (`maxBytes: URL выгрузки не помещается в лимит …`) instead of
+returning a marker-only answer.
 
-**What to do.** Read the file named in the marker or `_mcprig_truncated`: local
-clients get the absolute `local_path`; remote HTTP clients fetch the
-Bearer-protected `/tool-out/` URL with the set key (it lives 24 hours, the
-directory is capped at 256 MiB), or pass a larger `maxBytes` — up to 1048576.
+**What to do.** Read the file named in the marker or `_mcprig_truncated`, or use
+the unified pointer `_meta["mcprig/tool-out"]` (or `envelope.tool_out`): local
+clients get the absolute `local_path`; remote HTTP clients fetch `ref`/`url`
+with `Authorization: Bearer <set key>` plus the `?t=` dump token — the token
+alone is not the set key (the dump lives 24 hours, the directory is capped at
+256 MiB) — or pass a larger `maxBytes` — up to 1048576. Raw and mixed fallbacks
+carry the same pointer.
 
 ## 11. The panel answers 500
 

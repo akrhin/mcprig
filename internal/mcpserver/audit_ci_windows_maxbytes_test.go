@@ -56,7 +56,7 @@ func TestTruncateRawFallbackHonoursMaxBytesWithLongPath(t *testing.T) {
 func TestTruncateRawFallbackHonoursMaxBytesWithWindowsMark(t *testing.T) {
 	dir := t.TempDir()
 	dumpDir(t, dir)
-	const base = `C:\Users\runneradmin\AppData\Local\Temp\mcprig-windows-long-path`
+	const base = `https://windows.invalid/C:\Users\runneradmin\AppData\Local\Temp\mcprig-windows-long-path`
 	m := toolOutManager(base, "")
 
 	const maxBytes = 400
@@ -85,7 +85,7 @@ func TestTruncateRawFallbackHonoursMaxBytesWithWindowsMark(t *testing.T) {
 func TestTruncateStructuredStaysValidWithWindowsPath(t *testing.T) {
 	dir := t.TempDir()
 	dumpDir(t, dir)
-	base := `C:\Users\runneradmin\AppData\Local\Temp\` + strings.Repeat("p", 80)
+	base := `https://windows.invalid/C:\Users\runneradmin\AppData\Local\Temp\` + strings.Repeat("p", 80)
 	m := toolOutManager(base, "")
 	items := make([]any, 20)
 	for i := range items {

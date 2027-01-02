@@ -311,7 +311,7 @@ func TestEnvelopeRefusalsAfterStrictArgs(t *testing.T) {
 				}
 			},
 			server: "alpha", command: "echo",
-			errContains: []string{"укажите command_name (или command)"},
+			errContains: []string{"command и command_name должны совпадать"},
 		},
 		{
 			name: "empty server",
@@ -423,8 +423,8 @@ func TestEnvelopeRefusalsAfterStrictArgs(t *testing.T) {
 				t.Fatalf("ожидался IsError=true: %s", resultText(t, res))
 			}
 			env := envelopeOf(t, res)
-			if len(env) != 8 {
-				t.Fatalf("error envelope должен иметь 8 ключей: %v", env)
+			if len(env) != 10 {
+				t.Fatalf("error envelope должен иметь 10 ключей: %v", env)
 			}
 			if env["ok"] != false {
 				t.Fatalf("ok = %v, want false: %v", env["ok"], env)

@@ -1,0 +1,7 @@
+Файл `/tmp/opencode/mcprig-review-20261226/janitor-deadcode.md` НЕ создан: в этой сессии доступны только read/grep/glob/ast_grep_search, без write/shell (отчёт ниже).
+Подтверждённо production-мёртвых символов: 3 (экспортируемые функции/методы; 0 подтверждённых мёртвых unexported-функций, полей конфига и JS-обработчиков).
+1) `internal/mcpserver/skills.go:308` `LoadSkillsDir` — вне тестов 0 вызовов (`grep 'LoadSkillsDir('`: только определение + `skills_copy_test.go:118`, `skills_dir_test.go:52,74,79,90,291`); прод читает через `LoadSkillsRoot` (`internal/manager/skills.go:255`).
+2) `internal/manager/oauth.go:280` `CallbackURL` — обёртка над `CallbackURLFor` только для `panel_url_test.go:22,35`; прод зовёт `CallbackURLFor` (`cmd/mcprig/doctor.go:475`, `internal/manager/oauth.go:311`).
+3) `internal/registry/store.go:276` `Store.Save` — вне тестов 0 вызовов (`grep '\.Save()'`: `store_test.go:108,135`, `durability_phase2_test.go:107`, `manager/lock_test.go:180`); прод пишет через `commitLocked`/`saveLocked`.
+Дрейф `codemap.md`: корневой `codemap.md:38` ссылается на `runtime.go:740` для reload, но `Runtime.Reload` на `internal/manager/runtime.go:771`, а :740 — конец `reloadSecrets`; в `internal/mcpserver/codemap.md` проверено 12 ссылок `file:line` — все точны.
+Не проверено: прогоны `go test`/`go vet`/`build` (запрещено нагрузкой), полная сверка всех Windows/Darwin build-tag функций и словарей EN/RU `web/app.js`; `namesOnly`/`command` живы, `healthMonitor` — осознанная compatibility-only заглушка.

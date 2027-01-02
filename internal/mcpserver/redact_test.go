@@ -347,7 +347,8 @@ func TestInvokeCommandDumpMasksNestedStructuredSecret(t *testing.T) {
 					Content: []mcp.Content{&mcp.TextContent{Text: "token " + secret}},
 					StructuredContent: map[string]any{
 						"outer": map[string]any{
-							"list": []any{map[string]any{"api_key": secret}},
+							"list":    []any{map[string]any{"api_key": secret}},
+							"padding": strings.Repeat("pad ", 120),
 						},
 					},
 				}, nil
@@ -370,10 +371,10 @@ func TestInvokeCommandDumpMasksNestedStructuredSecret(t *testing.T) {
 	t.Cleanup(func() { toolOutDir = orig })
 	cs := clientFor(t, m.Server())
 
-	// Компактный structuredContent после маски длиннее 32 байт — выгрузка
+	// Компактный structuredContent после маски длиннее 256 байт — выгрузка
 	// создаётся по новой метрике размера.
 	res := call(t, cs, "invoke_command", map[string]any{
-		"server": "leaky", "command_name": "leak", "maxBytes": 32,
+		"server": "leaky", "command_name": "leak", "maxBytes": 256,
 	})
 	raw, err := json.Marshal(res)
 	if err != nil {
@@ -539,7 +540,7 @@ func TestInvokeCommandDumpMasksNonTextContentSecret(t *testing.T) {
 	cs := clientFor(t, m.Server())
 
 	res := call(t, cs, "invoke_command", map[string]any{
-		"server": "leaky", "command_name": "leak", "maxBytes": 64,
+		"server": "leaky", "command_name": "leak", "maxBytes": 256,
 	})
 	raw, err := json.Marshal(res)
 	if err != nil {

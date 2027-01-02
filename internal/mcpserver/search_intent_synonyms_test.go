@@ -184,7 +184,7 @@ func TestSynonymTokensRUAndEN(t *testing.T) {
 		query string
 		want  []string
 	}{
-		{"поиск символа в коде", []string{"definition", "symbol"}},
+		{"поиск символа в коде", []string{"find", "search", "symbol"}},
 		{"кто вызывает эту функцию", []string{"caller", "referenc"}},
 		{"мёртвый неиспользуемый код", []string{"dead", "unreferenc", "unus"}},
 		{"где объявлен символ", []string{"definition", "symbol"}},

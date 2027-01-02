@@ -1038,7 +1038,8 @@ func TestTruncateValueMatchesResultShape(t *testing.T) {
 		t.Fatalf("дамп structured text-fallback: err=%v", err)
 	}
 
-	// Ошибка записи спила: truncateValue возвращает nil, err (не случайную форму).
+	// Ошибка записи спила после успешного апстрима: truncateValue возвращает
+	// доступное превью с маркером (не ошибку), дамп не остаётся.
 	dir := t.TempDir()
 	dumpDir(t, dir)
 	orig := spillWrite
@@ -1054,11 +1055,18 @@ func TestTruncateValueMatchesResultShape(t *testing.T) {
 	src := textResult(defaultMaxBytes + 100)
 	before := resultText(t, src)
 	val, err := m.truncateValue(ctx, src, defaultMaxBytes)
-	if err == nil || val != nil {
-		t.Fatalf("ошибка записи: val=%#v err=%v, ждали nil,err", val, err)
+	if err != nil {
+		t.Fatalf("ошибка записи стала ошибкой вызова: %v", err)
+	}
+	preview, ok := val.(string)
+	if !ok || len(preview) > defaultMaxBytes || !strings.Contains(preview, "полный ответ не сохранён — ошибка выгрузки; вызов выполнен, не повторяйте") {
+		t.Fatalf("ошибка записи: val=%#v, ждали превью с маркером", val)
 	}
 	if resultText(t, src) != before {
 		t.Fatal("исходный текст изменён при ошибке записи")
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+		t.Fatalf("после ошибки записи остались файлы: %v %v", entries, err)
 	}
 }
 
@@ -1351,8 +1359,12 @@ func TestTruncationMetadataErrorsAndRawFallback(t *testing.T) {
 		}
 		res := textResult(defaultMaxBytes + 100)
 		before := resultText(t, res)
-		if _, err := (&Manager{}).truncateResult(context.Background(), res, defaultMaxBytes); err == nil {
-			t.Fatal("ошибка записи проглочена")
+		out, err := (&Manager{}).truncateResult(context.Background(), res, defaultMaxBytes)
+		if err != nil {
+			t.Fatalf("ошибка записи проглочена в err: %v", err)
+		}
+		if out == nil || !strings.Contains(resultText(t, out), "полный ответ не сохранён — ошибка выгрузки; вызов выполнен, не повторяйте") {
+			t.Fatalf("ошибка записи не дала graceful-маркер: %#v", out)
 		}
 		if resultText(t, res) != before {
 			t.Fatal("текст исходного результата изменён при ошибке записи")

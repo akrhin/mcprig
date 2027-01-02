@@ -1247,6 +1247,34 @@ func ValidatePublicURL(raw string) error {
 	return nil
 }
 
+// ValidateToolOutBase проверяет транспортный toolOutBase: абсолютный
+// http(s)-адрес с хостом, без userinfo, query и fragment. Невалидное
+// значение — отказ загрузки конфига, а не тихая подстановка в маркер.
+func ValidateToolOutBase(raw string) error {
+	// Errors name the field and a neutral reason; the raw value (which may
+	// carry credentials or tokens) is never echoed back to stderr/logs.
+	if strings.ContainsAny(raw, "?#") {
+		return fmt.Errorf("query/fragment недопустим")
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return fmt.Errorf("некорректный URL")
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return fmt.Errorf("нужна схема http или https")
+	}
+	if u.Host == "" {
+		return fmt.Errorf("пустой хост")
+	}
+	if u.User != nil {
+		return fmt.Errorf("userinfo недопустим")
+	}
+	if u.RawQuery != "" || u.Fragment != "" || u.ForceQuery {
+		return fmt.Errorf("query/fragment недопустим")
+	}
+	return nil
+}
+
 // OAuthFor returns the effective OAuth settings for one server, set-wide block
 // under the server's own, defaults filled in.
 func (c *Config) OAuthFor(srv *Server) *OAuth {
@@ -1299,6 +1327,11 @@ func Load(path string) (*Config, error) {
 			if name, ok := reservedRef(token); ok {
 				return nil, fmt.Errorf("%s: transport.authTokens[%d]: переменная ${%s} — резервный префикс, передача вниз запрещена", path, i, name)
 			}
+		}
+	}
+	if shape.Transport != nil && shape.Transport.ToolOutBase != "" {
+		if err := ValidateToolOutBase(shape.Transport.ToolOutBase); err != nil {
+			return nil, fmt.Errorf("%s: transport.toolOutBase: %w", path, err)
 		}
 	}
 	cfg := &Config{Transport: shape.Transport, HealthMonitor: shape.HealthMonitor, RequestTimeout: shape.RequestTimeout, Search: shape.Search, Skills: shape.Skills, Prewarm: shape.Prewarm, IdleTimeout: shape.IdleTimeout}

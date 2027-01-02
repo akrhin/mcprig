@@ -1,6 +1,167 @@
 # Текущий этап
 
-**Статус (2027-01-01):** P6 (PR #165) влит в `dev` merge-коммитом `7cd5495`
+**Статус (2027-01-01):** ветка `fix/agent-ux-unified-plan` от `gh/dev`
+`d0d62b4` (merge PR #166, P7 `fix/p6-residual-hardening`); HEAD ==
+`d0d62b4` — коммита и PR ещё нет, PR пойдёт в `gh/dev`. Этап — единый
+план агентского UX по PLAN §2/§5: P0 (M-01/M-02/M-03) и P1-pointer
+(M-04/M-05/M-09/M-07 п.4) реализованы в рабочем дереве; ранее
+M-06/M-07/M-10/M-11 реализованы, M-12 — разгрузка не выполнена, контракт синхронизирован; фаза Docs-final (ADR
+[0021](decisions/0021-agent-ux-unified-plan.md),
+[C17](checkpoints/C17-agent-ux-unified-plan.md), этот файл) завершена.
+Focused/package-прогоны `internal/mcpserver`/`internal/httplisten` и
+финальные ворота Docs-final (validator на итоговом дереве) — PASS; полный
+`gate.sh`/`--full` после P1 не запускался, живая приёмка PLAN §5 — впереди.
+Повторные ревью arbiter/proctor/paladin (2027-01-02) потребовали правок —
+они внесены в код, тесты и документацию (спил после вызова сохраняет исход,
+предпроверка локального пути и всего батча, бюджет структурного обхода,
+конверт и `maxBytes`, валидация `toolOutBase`, синхронизация SKILL/док).
+Релиз не выполняется, `master`, теги, хост-конфиг и хост-скиллы не
+трогаются; подъём версии и следующий релиз — только по явному слову
+владельца.
+
+## Единый план агентского UX (2027-01-01)
+
+Ветка `fix/agent-ux-unified-plan` от `gh/dev` `d0d62b4`; коммита и PR ещё
+нет (PR — в `gh/dev`), релиз не выполняется. Источники и решения:
+
+- [PLAN.md](history/audits/2027-01-01-agent-ux-unified/PLAN.md) — единый
+  реестр M-01…M-13, §3 (внешние), §5 (фазы), §7 (открытые решения);
+- [GPT-SOL-REVIEW.md](history/audits/2027-01-01-agent-ux-unified/GPT-SOL-REVIEW.md)
+  — независимое ревью GPT Sol (3,3/5);
+- [UPSTREAM-NOTES.md](history/audits/2027-01-01-agent-ux-unified/UPSTREAM-NOTES.md)
+  — реестр внешних/апстрим-проблем §3 (M-08), не задачи ядра;
+- [REPORT.md раунда 2](history/audits/2027-01-01-agent-ux-round2/REPORT.md)
+  (с эрратой §4.2) и
+  [REPORT.md раунда 1](history/audits/2026-12-26-agent-ux/REPORT.md);
+- решение этапа — [0021](decisions/0021-agent-ux-unified-plan.md),
+  приёмка — [C17](checkpoints/C17-agent-ux-unified-plan.md).
+
+Фазы и статус на 2027-01-01:
+
+- **P0 (M-01/M-02/M-03) — реализовано в дереве:** единый поток усечения;
+  превью среза из исходного текста; влезающие нетекстовые блоки на
+  проводе; `non_text_blocks` конверта по оригиналу до среза, а на проводе
+  рядом с конвертом только блоки, оставшиеся в срезе (снятый блок — в
+  дампе/указателе); вложенный raw-дамп без `structuredContent` при нетекстовом блоке
+  (проверка происхождения не ослаблена); `invoke_many` >1 MiB — валидный
+  JSON-массив со статусами и per-element spill/указателем/маркерами,
+  вложение в error-элементе сохраняется, побочные вызовы не повторяются.
+  Тесты — `internal/mcpserver/agent_ux_p0_test.go` (19 `TestAgentUXP0*`).
+- **P1-pointer (M-04/M-05/M-09/M-07 п.4) — реализовано в дереве:**
+  `maxBytes` минимум 256 (0-семантика сохранена, максимум 1048576);
+  единый `toolOutPointer` в `_meta["mcprig/tool-out"]` и `envelope.tool_out`
+  (`original_bytes`, `kept_bytes`, `local_path` только локально, `ref`,
+  HTTP `url`/`auth` = `Authorization: Bearer <ключ набора> + ?t=<токен
+  выгрузки>`; ключ не светится) для text/mixed/raw spill, структурный срез
+  хранит указатель только в `_mcprig_truncated`; при `maxBytes > 0` и
+  HTTP, и локальный путь выгрузки, не помещающийся в лимит, отбиваются до
+  апстрима (`URL/путь выгрузки не помещается … вызов не отправлен`), а
+  `invoke_many` консервативно отбивает каждый элемент; защитный fallback
+  честно сообщает, что указатель не помещается, и встраивает реальный
+  указатель в строковый элемент батча; сбой записи дампа после вызова
+  сохраняет исход апстрима с превью и маркером «вызов выполнен, не
+  повторяйте»; конверт 9 базовых ключей + `error` + опциональные
+  `tool_out`/`non_text_blocks` (`maxBytes` ограничивает внутренний ответ,
+  обёртка `content[0]` может превышать его), `ms`/`prepare_ms`/
+  `upstream_ms` (попытка `callWithRetry`/`nestedInvoke` с dial/ретраем/
+  вызовом/маскированием, 0 если не началась); структурный срез обходит
+  JSON не глубже 128 уровней и не больше 262144 слотов путей; ручной
+  `transport.toolOutBase` валидируется; сообщение о разных
+  `command`/`command_name` — `command и command_name должны совпадать`
+  (в `invoke_many` с `calls[i]:`), оба отсутствуют — `укажите
+  command_name (или command)`; таймаут отвязывает зависшую сессию и
+  закрывает её в фоне, не обрывая параллельный вызов.
+  Тесты — `internal/mcpserver/agent_ux_p1_test.go` (18 `TestAgentUXP1*`).
+- **M-06/M-07/M-10/M-11 — реализовано:** подсказка `skills/list` в пустом
+  `list_resources` и `notExposed` с учётом `skillsDir`; локальная
+  валидация простых строковых `enum` и строгий отказ по неизвестным
+  ключам (открытые схемы не тронуты); 66 русских словоформ при
+  `synonymBoost=0.4` и baseline `read_only`; `codemap.md`
+  (`Runtime.Reload` `:958`), карты каталога и `docs/en|ru` контрактные
+  страницы. Тесты — `internal/mcpserver/agent_ux_m06_test.go`,
+  `agent_ux_m07_preflight_test.go`, `agent_ux_m07_search_test.go`.
+- **M-12 — разгрузка не выполнена, контракт синхронизирован:** встроенный
+  `mcprig-usage/SKILL.md` промежуточно сжат 12175 → 11654 Б (−4.3%), затем
+  синхронизация контракта ревью дала 13461 Б (+10.6% к базе); разгрузка
+  открыта, `references/` не выносились, Playbooks/JS-блоки сокращены при
+  сжатии под лимит теста 14000 Б, description (frontmatter) не изменён;
+  хост-скиллы не трогались.
+- **M-08 (внешние/апстримы) — вне ядра:** реестр в UPSTREAM-NOTES; issues
+  не создавались; хост-скиллы и `~/.config/opencode/AGENTS.md` — отдельная
+  сессия после reload.
+- **Docs-final — завершена:** ADR 0021, этот файл, C17; финальные ворота
+  Docs-final (validator, итоговое дерево) — PASS, подробности в C17;
+  аудиторские материалы — 9 `.md` в рабочем дереве (раунды 1–2 и unified;
+  всего 11 untracked `.md` с ADR и C17) — входят в подготовленный состав
+  этапа и коммитятся оркестратором.
+
+Цель этапа: закрыть остаточные дефекты агентского UX из PLAN §2 в порядке
+§6 (P0 → P1 восстановление/скиллы/валидация → диагностика), не ослабляя
+защиту tool-out (Bearer, ADR 0017), не меняя формат массивов на объекты
+(F-05 вариант A) и не нормализуя ответы апстримов в прокси; синхронизировать
+доки, CHANGELOG и карты; пройти ревью, ворота и CI; PR — в `gh/dev`.
+
+Ворота этапа:
+
+```bash
+go test ./internal/mcpserver -race -count=1 -p 1 -timeout 20m
+bash scripts/gate.sh
+bash scripts/gate.sh --full
+bash scripts/docs-check.sh
+bash scripts/tests/docs-check-test.sh
+bash scripts/tests/release-changelog-links-test.sh
+bash scripts/tests/release-docs-check-test.sh
+node scripts/tests/codemap-test.mjs
+node scripts/codemap.mjs changes --root .
+git diff --check
+```
+
+Финальные ворота Docs-final (validator на итоговом дереве) — PASS:
+`bash scripts/docs-check.sh` (exit 0), `git diff --check` (exit 0),
+`release-changelog-links`/`release-docs-check` тесты, `codemap-test.mjs` и
+`go test ./internal/mcpserver -run 'TestDocs|TestAgentUXP0|TestAgentUXP1|TestToolDefsTDQS' -race -count=1 -v` (контрольный перепрогон на финальном дереве, exit 0, `ok … 40.227s`,
+RUN=80/PASS=80). Карты кода согласованы: `node scripts/codemap.mjs update
+--root ./` → exit 0, `Updated .slim/codemap.json with 153 files`;
+`node scripts/codemap.mjs changes --root ./` → exit 0,
+`No changes detected.`; `node scripts/tests/codemap-test.mjs` → exit 0,
+`codemap-test: PASS`. Подробности — в
+[C17](checkpoints/C17-agent-ux-unified-plan.md). Полный `gate.sh`/`--full`
+после P1 и живой сценарий PLAN §5 на установленной сборке — ещё впереди.
+
+Приёмка этапа: независимые ревью и CI после PR в `gh/dev`, живой сценарий
+PLAN §5 на установленной сборке, `gate.sh --full`; решение — ADR 0021,
+приёмка — C17. Релиз — только по явному слову владельца.
+
+Не-цели этапа:
+
+- Менять `master`, теги и релиз; хост-конфиг, хост-скиллы и
+  `~/.config/opencode/AGENTS.md` (отдельная сессия после reload); чужие
+  апстрим-issues.
+- Ослаблять защиту tool-out (URL не становится самостоятельным ключом),
+  вводить новый мета-инструмент чтения дампа или manifest-инструмент
+  скиллов без слова владельца; менять формат всех массивов на объекты
+  (F-05 вариант A) и контракт `skills/get`; добавлять алиасы в прокси
+  (`environment` → `id`).
+- Переписывать опубликованные секции CHANGELOG и старые HDAE-записи;
+  выдумывать замеры, номера прогонов и даты.
+
+Открытые:
+
+- Полный `gate.sh`/`--full` после P1 и живая приёмка PLAN §5 — впереди;
+  PR, CI, ревью и мерж в `gh/dev` — за оркестратором и lead.
+- Решения владельца из PLAN §7: MCP-инструмент чтения дампа (M-05),
+  строгий режим неизвестных ключей (M-07 — реализован), контракт
+  `invoke_many` (M-03) в MINOR/PATCH, manifest-инструмент скиллов (M-06).
+- Живая приёмка PLAN §5 на установленной сборке; остатки M-12 (тяжёлые
+  хост-скиллы, вынос в `references/`); структурный `_mcprig_truncated` и
+  `expires` в `toolOutPointer` не унифицированы (см. ADR 0021).
+
+## История (P6/P7 и PR #165/#166, не актуально)
+
+> Исторические записи предыдущих этапов: актуальное состояние — в
+> разделах выше. Содержимое ниже не переписано.
+
+**Статус (2027-01-01, P6/P7):** P6 (PR #165) влит в `dev` merge-коммитом `7cd5495`
 (R10 `87c38d7`, R11 `e1093e5`, R12 `2ded7df`, R12b `27a3a97`, R12c `7e5d534`);
 ревью R11/R12 PASS, полный `gate.sh` (gate15) — GATE OK, CI 16/16. P7
 (`fix/p6-residual-hardening` от `gh/dev 7cd5495`, PR #166 открыт в `dev`)
@@ -15,7 +176,7 @@ CHANGELOG — внесены в PR #166 (ветка `fix/p6-residual-hardening`)
 `gate.sh` запускаются пушем/после пуша. `master` и теги не трогаются; подъём
 версии и следующий релиз — только по явному слову владельца.
 
-## Факты на 2027-01-01
+### Факты на 2027-01-01 (P6/P7)
 
 - **Релиз:** последний тег и релиз — `v0.10.0` (`7fb7b0b`); линия
   разработки — `0.10.x` в `dev`.
@@ -148,8 +309,9 @@ CHANGELOG — внесены в PR #166 (ветка `fix/p6-residual-hardening`)
   имеют; HTTP `/tool-out/<name>` отдаёт `X-Mcprig-Dump-Kind:
   call_tool_result_v1`; вложенное восстановление требует тип из метаданных и
   не доверяет пользовательскому JSON (старый маркер в теле — просто текст),
-  сырой fallback не ставит `_meta["mcprig/tool-out"]`, текстовый спил ставит
-  `local_path`; sweep/очистка удаляют `.raw` с дампом и подбирают осиротевшие
+  все спилы (текстовый, смешанный и сырой fallback) ставят
+  `_meta["mcprig/tool-out"]` (`local_path` локально, `url`/`auth` для HTTP);
+  sweep/очистка удаляют `.raw` с дампом и подбирают осиротевшие
   `.raw`; сканирование URI-секретов линейно числу совпадений, покрывает
   userinfo и обе семантики `+` в query (form-пробел и литеральный `+`, включая
   частично percent-encoded секреты), path/query/fragment с объединением
@@ -260,7 +422,7 @@ CHANGELOG — внесены в PR #166 (ветка `fix/p6-residual-hardening`)
   `q-host-warm`, `q-host-crg`, `q-socraticode-mcprig`, `q-playwright-quar`,
   `q-final-install`; `master`/теги не трогаются.
 
-## Цель этапа
+### Цель этапа P6
 
 Закрыть замечания ревью PR #165 и UX-аудита на `172b569` (A1–A11, B1–B4),
 синхронизировать доки, OpenSpec, CHANGELOG и ADR
@@ -268,7 +430,7 @@ CHANGELOG — внесены в PR #166 (ветка `fix/p6-residual-hardening`)
 довести PR #165 до мержа в `dev`; после этого — финальная приёмка и
 установка одобренной сборки на хост по решениям владельца.
 
-## Ворота
+### Ворота P6
 
 ```bash
 bash scripts/gate.sh
@@ -293,7 +455,7 @@ git diff --check
 `git diff --check`, lint 0 и secrets no leaks; мутационная проверка
 red→green по ключевым находкам.
 
-## Приёмка
+### Приёмка P6
 
 P1–P5 приняты мержем в `dev`; P6 идёт через открытый PR #165. R4
 принимается независимыми ревью, полным `gate.sh`/CI и обновлением PR #165
@@ -320,7 +482,7 @@ P1–P5 приняты мержем в `dev`; P6 идёт через откры�
   [C1](checkpoints/C1-phase-0-gates.md)–
   [C8](checkpoints/C8-phase-6-docs-lean.md).
 
-## Не-цели
+### Не-цели P6
 
 - Менять `master`, теги и опубликованные релизы в этом этапе; подъём версии,
   тег, GitHub release и публикация образов — только по явному слову
@@ -329,13 +491,17 @@ P1–P5 приняты мержем в `dev`; P6 идёт через откры�
   `docs/history/mcprig-agent-experience.md` и
   `docs/history/audits/2026-12-26-agent-ux/` — остаются в рабочем дереве
   владельца; отчёты внешних ревью/аудита вне репозитория не коммитятся.
+  **Поправка 2027-01-01:** ограничение относилось к этапу P6 и снято для
+  этапа «Единый план агентского UX» — аудиты раундов 1–2 и unified (9 `.md`
+  плюс ADR 0021) входят в подготовленный состав этапа и коммитятся
+  оркестратором.
 - Переписывать опубликованные секции CHANGELOG (`0.10.0` и старше) и старые
   HDAE-записи; выдумывать номера CI-прогонов и даты — только зафиксированные
   факты.
 - Расширять preflight до полного JSON Schema-валидатора или менять правила
   политики при чистке B4; отключать TLS-верификацию ради DNS-only SAN.
 
-## Открытые
+### Открытые P6
 
 - P7 (`fix/p6-residual-hardening` от `gh/dev 7cd5495`, PR #166 открыт в
   `dev`): R2-правки по трём ревью (OpenBao pre-check env, h5

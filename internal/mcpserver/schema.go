@@ -349,6 +349,10 @@ type invokeCommandInput struct {
 	TimeoutMs int `json:"timeoutMs,omitempty"`
 }
 
+// minMaxBytes — минимальный положительный лимит: ниже него маркер усечения
+// съедает весь ответ и полезных байт не остаётся.
+const minMaxBytes = 256
+
 // resolveMaxBytes validates the optional cap and applies the default.
 func resolveMaxBytes(requested int) (int, error) {
 	if requested < 0 {
@@ -359,6 +363,9 @@ func resolveMaxBytes(requested int) (int, error) {
 	}
 	if requested == 0 {
 		return defaultMaxBytes, nil
+	}
+	if requested < minMaxBytes {
+		return 0, fmt.Errorf("maxBytes: минимум %d байт; 0 = по умолчанию (каталоги — без лимита)", minMaxBytes)
 	}
 	return requested, nil
 }

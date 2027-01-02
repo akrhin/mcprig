@@ -2042,11 +2042,13 @@ func TestFetchNestedDumpRedactsToken(t *testing.T) {
 		t.Fatal("ожидалась ошибка GET /tool-out")
 	}
 	msg := err.Error()
-	if strings.Contains(msg, token) || strings.Contains(msg, "?t=") {
-		t.Fatalf("ошибка называет токен выгрузки: %q", msg)
+	if !strings.Contains(msg, "запрос выгрузки внутреннего набора") {
+		t.Fatalf("ошибка не нейтральна: %q", msg)
 	}
-	if !strings.Contains(msg, "GET /tool-out") || !strings.Contains(msg, "/tool-out/"+name) {
-		t.Fatalf("ошибка не называет адрес выгрузки: %q", msg)
+	for _, leak := range []string{token, "?t=", ts.URL, "127.0.0.1", "/tool-out", name} {
+		if strings.Contains(msg, leak) {
+			t.Fatalf("ошибка раскрывает %q: %q", leak, msg)
+		}
 	}
 }
 
@@ -2118,11 +2120,13 @@ func TestFetchNestedDumpRedactsTokenOnRedirect(t *testing.T) {
 		t.Fatal("ожидалась ошибка GET /tool-out")
 	}
 	msg := err.Error()
-	if strings.Contains(msg, token) || strings.Contains(msg, "?t="+token) || strings.Contains(msg, "?t=") {
-		t.Fatalf("ошибка называет токен выгрузки: %q", msg)
+	if !strings.Contains(msg, "запрос выгрузки внутреннего набора") {
+		t.Fatalf("ошибка не нейтральна: %q", msg)
 	}
-	if !strings.Contains(msg, "GET /tool-out") {
-		t.Fatalf("ошибка не похожа на GET /tool-out: %q", msg)
+	for _, leak := range []string{token, "?t=", ts.URL, "127.0.0.1", "/tool-out", "/next", name} {
+		if strings.Contains(msg, leak) {
+			t.Fatalf("ошибка раскрывает %q: %q", leak, msg)
+		}
 	}
 }
 

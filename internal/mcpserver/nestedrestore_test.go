@@ -7,9 +7,12 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -294,11 +297,13 @@ func TestRestoreNestedAnswerHTTPGone(t *testing.T) {
 	res := (&Manager{}).restoreNestedAnswer(context.Background(), e,
 		&mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}})
 	out := resultText(t, res)
-	if !strings.Contains(out, "полный ответ внутреннего набора недоступен: GET /tool-out: 410") {
+	if !strings.Contains(out, "полный ответ внутреннего набора недоступен: запрос выгрузки внутреннего набора: HTTP 410") {
 		t.Fatalf("нет честной пометки: %q", out)
 	}
-	if strings.Contains(out, "?t=") || strings.Contains(out, token) {
-		t.Fatalf("токен выгрузки утёк в текстовый JSON: %q", out)
+	for _, leak := range []string{"?t=", token, ts.URL, "127.0.0.1", "/tool-out", "0123456789abcdef"} {
+		if strings.Contains(out, leak) {
+			t.Fatalf("клиентский текст раскрывает %q: %q", leak, out)
+		}
 	}
 	if !json.Valid([]byte(out)) {
 		t.Fatalf("пометка сломала JSON: %q", out)
@@ -750,13 +755,13 @@ func TestRestoreNestedAnswerBranchCUnavailablePreservesStructured(t *testing.T) 
 	}
 	out := (&Manager{}).restoreNestedAnswer(context.Background(), newEntry(stdio("inner")), res)
 	got := resultText(t, out)
-	stripped := "голова\n[обрезано: 6 из 12 байт, полный ответ — /tool-out/0123456789abcdef]"
+	stripped := "голова\n[обрезано: 6 из 12 байт, полный ответ — " + nestedHiddenRef + "]"
 	wantPrefix := stripped + "\n[полный ответ внутреннего набора недоступен: "
 	if !strings.HasPrefix(got, wantPrefix) || !strings.HasSuffix(got, "]") {
 		t.Fatalf("пометка недоступности: %q", got)
 	}
-	if strings.Contains(got, "?t=") || strings.Contains(got, token) {
-		t.Fatalf("токен выгрузки утёк в ветку C: %q", got)
+	if strings.Contains(got, "?t=") || strings.Contains(got, token) || strings.Contains(got, "/tool-out/") || strings.Contains(got, "0123456789abcdef") {
+		t.Fatalf("адрес/токен выгрузки утёк в ветку C: %q", got)
 	}
 	if !strings.Contains(got, "токен выгрузки убран") {
 		t.Fatalf("note не объясняет судьбу токена: %q", got)
@@ -1258,8 +1263,11 @@ func TestRestoreNestedAnswerAnnotateNestedCutStripsAllTokens(t *testing.T) {
 		}
 		gotMark, _ := parsed["_truncated"].(string)
 		if !strings.Contains(gotMark, "полный ответ внутреннего набора недоступен") ||
-			!strings.Contains(gotMark, "токен выгрузки убран, путь или маркер могут остаться") {
+			!strings.Contains(gotMark, "токен выгрузки убран, указатель на выгрузку внутреннего набора убран") {
 			t.Fatalf("note map-ветки: %q", gotMark)
+		}
+		if strings.Contains(gotMark, missing) || strings.Contains(gotMark, filepath.Dir(missing)) || strings.Contains(gotMark, "0123456789abcdef") {
+			t.Fatalf("map-ветка раскрыла абсолютный путь: %q", gotMark)
 		}
 		if resultText(t, res) != text {
 			t.Fatal("исходный текст изменён")
@@ -1290,6 +1298,9 @@ func TestRestoreNestedAnswerAnnotateNestedCutStripsAllTokens(t *testing.T) {
 		gotMark, _ := parsed[1].(string)
 		if !strings.Contains(gotMark, "полный ответ внутреннего набора недоступен") {
 			t.Fatalf("note array-ветки: %q", gotMark)
+		}
+		if strings.Contains(gotMark, missing) || strings.Contains(gotMark, filepath.Dir(missing)) || strings.Contains(gotMark, "0123456789abcdef") {
+			t.Fatalf("array-ветка раскрыла абсолютный путь: %q", gotMark)
 		}
 	})
 }
@@ -1466,5 +1477,183 @@ func TestAnnotateStructuredCutNonMapUnchanged(t *testing.T) {
 	}
 	if resultText(t, out) != origContent || out.Meta["trace"] != "keep" || !out.IsError {
 		t.Fatalf("ответ изменён: %+v", out)
+	}
+}
+
+// A read failure of an already-open stdio dump must not expose its absolute
+// path or raw PathError to the client; the cause stays reachable via errors.As
+// and the marker's pointer/token is scrubbed.
+func TestRestoreNestedAnswerReadErrorNeutral(t *testing.T) {
+	dir := t.TempDir()
+	dumpDir(t, dir)
+	const name = "0123456789abcdef"
+	const token = "3c7e9a1b5d2f4e6a8c0b1d3f5a7e9c2d"
+	path := filepath.Join(dir, name+".txt")
+	if err := os.WriteFile(path, []byte("полный ответ"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(toolout.OwnerPath(path), []byte(toolout.AnonymousOwner+" "+token+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sentinel := errors.New("io boom")
+	orig := nestedReadAll
+	t.Cleanup(func() { nestedReadAll = orig })
+	nestedReadAll = func(io.Reader) ([]byte, error) {
+		return nil, &fs.PathError{Op: "read", Path: path, Err: sentinel}
+	}
+
+	if _, _, err := readLocalNestedDumpKind(path, token); !errors.Is(err, sentinel) {
+		t.Fatalf("cause unreachable: %v", err)
+	} else {
+		var pe *fs.PathError
+		if !errors.As(err, &pe) || pe.Path != path {
+			t.Fatalf("PathError lost: %#v %v", pe, err)
+		}
+	}
+	text := "голова\n[обрезано: 6 из 12 байт, локальный файл — " + path + ", полный ответ — " + path + "?t=" + token + "]"
+	out := (&Manager{}).restoreNestedAnswer(context.Background(), newEntry(stdio("inner")),
+		&mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}})
+	got := resultText(t, out)
+	if !strings.Contains(got, "полный ответ внутреннего набора недоступен: чтение выгрузки внутреннего набора") {
+		t.Fatalf("neutral note missing: %q", got)
+	}
+	for _, leak := range []string{dir, path, name, token, "io boom"} {
+		if strings.Contains(got, leak) {
+			t.Fatalf("read failure leaked %q: %q", leak, got)
+		}
+	}
+}
+
+// The nested-marker scrub must be linear in token count and must clean only
+// recognized marker sections: a decoy local clause in preview text stays,
+// repeated markers lose their real path/token, and re-scrubbing is safe.
+func TestStripNestedSpillTokenLinearAllocs(t *testing.T) {
+	var b strings.Builder
+	for i := 0; i < 5000; i++ {
+		b.WriteString("a ?t=token ")
+	}
+	in := b.String()
+	var got string
+	allocs := testing.AllocsPerRun(3, func() { got = stripNestedSpillToken(in) })
+	if strings.Contains(got, "?t=") {
+		t.Fatalf("spill marker left: %q", got[:60])
+	}
+	if strings.Contains(got, "token") {
+		t.Fatalf("token text left: %q", got[:60])
+	}
+	if allocs > 8 {
+		t.Fatalf("stripNestedSpillToken allocs = %v, want linear single-pass (<=8)", allocs)
+	}
+}
+
+func TestRestoreNestedAnswerScrubsAllMarkersScoped(t *testing.T) {
+	dir := t.TempDir()
+	dumpDir(t, dir)
+	const name = "0123456789abcdef"
+	const token = "3c7e9a1b5d2f4e6a8c0b1d3f5a7e9c2d"
+	path := filepath.Join(dir, name+".txt") // absent: restore fails
+	text := "превью: локальный файл — DECOY, полный ответ — DECOY, ?t=tokA и ?t=tokB\n" +
+		"[обрезано: 1 из 100 байт, локальный файл — " + path + ", полный ответ — " + path + "?t=" + token + "]\n" +
+		"[обрезано: 2 из 100 байт, локальный файл — " + path + ", полный ответ — " + path + "?t=" + token + "]"
+	out := (&Manager{}).restoreNestedAnswer(context.Background(), newEntry(stdio("inner")),
+		&mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}})
+	got := resultText(t, out)
+	for _, leak := range []string{path, dir, name, token, "tokA", "tokB", "?t="} {
+		if strings.Contains(got, leak) {
+			t.Fatalf("restore failure leaked %q: %q", leak, got)
+		}
+	}
+	if !strings.Contains(got, "DECOY") {
+		t.Fatalf("preview decoy clause was wrongly removed: %q", got)
+	}
+	if !strings.Contains(got, "полный ответ внутреннего набора недоступен: выгрузка внутреннего набора не найдена") {
+		t.Fatalf("neutral note missing: %q", got)
+	}
+	again := scrubNestedRef(got, path+"?t="+token)
+	if strings.Contains(again, path) || strings.Contains(again, token) || strings.Contains(again, "?t=") {
+		t.Fatalf("re-scrub leaked pointer: %q", again)
+	}
+	if again != got {
+		t.Fatalf("scrub not idempotent: %q != %q", again, got)
+	}
+}
+
+// A fake «[обрезано:» in the middle of a preview line must not turn the
+// following preview local-file clause into a scrub target; a real marker at
+// the start of a line is still cleaned.
+func TestScrubLocalFileClausesAnchorsMarkersToLineStart(t *testing.T) {
+	decoy1 := "превью [обрезано: fake локальный файл — DECOY]"
+	if got := scrubLocalFileClausesInMarkers(decoy1); got != decoy1 {
+		t.Fatalf("mid-line marker stripped preview clause: %q", got)
+	}
+	decoy2 := "превью [обрезано: fake\nлокальный файл — DECOY, полный ответ — DECOY2"
+	if got := scrubLocalFileClausesInMarkers(decoy2); got != decoy2 {
+		t.Fatalf("mid-line marker on previous line stripped preview clause: %q", got)
+	}
+	real := "голова\n[обрезано: 1 из 2 байт, локальный файл — /secret.txt, полный ответ — /secret.txt]"
+	want := "голова\n[обрезано: 1 из 2 байт, полный ответ — /secret.txt]"
+	if got := scrubLocalFileClausesInMarkers(real); got != want {
+		t.Fatalf("real marker local clause not scrubbed: %q", got)
+	}
+}
+
+func TestFetchNestedDumpConnectFailureNeutral(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	baseURL := ts.URL
+	ts.Close()
+	const name = "0123456789abcdef"
+	const token = "3c7e9a1b5d2f4e6a8c0b1d3f5a7e9c2d"
+	e := newEntry(&config.Server{Name: "inner", Transport: config.TransportHTTP, URL: baseURL, Enabled: true})
+	_, err := (&Manager{}).fetchNestedDump(context.Background(), e, name, token)
+	if err == nil {
+		t.Fatal("expected connect failure")
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "запрос выгрузки внутреннего набора") {
+		t.Fatalf("error not neutral: %q", msg)
+	}
+	for _, leak := range []string{baseURL, strings.TrimPrefix(baseURL, "http://"), "/tool-out", name, token, "?t="} {
+		if strings.Contains(msg, leak) {
+			t.Fatalf("error leaked %q: %q", leak, msg)
+		}
+	}
+	var ue *url.Error
+	if !errors.As(err, &ue) {
+		t.Fatalf("network cause unreachable via errors.As: %v", err)
+	}
+
+	ref := baseURL + "/tool-out/" + name + "?t=" + token
+	text := "голова\n[обрезано: 6 из 12 байт, локальный файл — " + filepath.Join(t.TempDir(), name+".txt") +
+		", полный ответ — " + ref + "]"
+	out := (&Manager{}).restoreNestedAnswer(context.Background(), e,
+		&mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}})
+	got := resultText(t, out)
+	if !strings.Contains(got, "полный ответ внутреннего набора недоступен: запрос выгрузки внутреннего набора") {
+		t.Fatalf("restore note not neutral: %q", got)
+	}
+	for _, leak := range []string{baseURL, strings.TrimPrefix(baseURL, "http://"), "/tool-out", name, token, "?t="} {
+		if strings.Contains(got, leak) {
+			t.Fatalf("restore text leaked %q: %q", leak, got)
+		}
+	}
+}
+
+// Scrub on a large preview with many markers/tokens stays linear: allocations
+// do not grow with the number of ?t= occurrences or marker sections, and no
+// inner path/token survives repeated markers.
+func TestScrubNestedRefLinearAllocs(t *testing.T) {
+	var b strings.Builder
+	for i := 0; i < 2000; i++ {
+		b.WriteString("a ?t=tok [обрезано: 1 из 2 байт, локальный файл — /inner/0123456789abcdef.txt, полный ответ — /inner/0123456789abcdef.txt?t=tok]\n")
+	}
+	in := b.String()
+	const ref = "/inner/0123456789abcdef.txt?t=tok"
+	var got string
+	allocs := testing.AllocsPerRun(3, func() { got = scrubNestedRef(in, ref) })
+	if strings.Contains(got, "/inner/") || strings.Contains(got, "?t=") || strings.Contains(got, "0123456789abcdef") {
+		t.Fatalf("scrub leaked inner path/token")
+	}
+	if allocs > 12 {
+		t.Fatalf("scrubNestedRef allocs = %v, want linear single-pass (<=12)", allocs)
 	}
 }

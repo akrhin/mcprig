@@ -27,21 +27,42 @@ and https://semver.org/.
   lists required parameters only, and only explicit `detail: "full"` (not lowered by `MCPRIG_LIST_DETAIL_MAX`) adds `inputSchema`; nested
   paths never carry schemas.
 
-- `invoke_command` accepts `envelope: true` and returns a stable flat envelope — `ok`, `server`, `command`, `ms`, `text`, `data`,
-  `truncated`, plus masked `error` on failure — as `structuredContent` and the same valid compact JSON in `content[0].text`; `text`/`error`
-  are masked with the whole set's secrets, `data` unwraps one FastMCP `{"result": "<json>"}` or parses JSON text and is masked structurally,
-  `truncated` covers every cut branch, and `isError` is preserved (in Code Mode failures still throw with the envelope in `e.message`). `content[0]` is the JSON envelope and non-text MCP blocks (images, audio, embedded resources) are preserved after it in `content`, counted by the optional `non_text_blocks` field (present only when such blocks exist; seven base keys, eight/nine with `error`/`non_text_blocks`); a JSON number matching the secret inventory becomes the string `"***"` while other numbers stay exact via `json.Number`. A
-  text cut through a spill carries `_meta["mcprig/tool-out"]` (`original_bytes`, `kept_bytes`, `local_path` for local clients only, `ref`
-  when reachable; not on the raw fallback), kept by `envelopeResult` without adding envelope keys; the marker `[обрезано: …]` stays for
-  clients that read no `_meta`.
+- `invoke_command` accepts `envelope: true` and returns a stable flat envelope — `ok`, `server`, `command`, `ms`, `prepare_ms`,
+  `upstream_ms`, `text`, `data`, `truncated`, plus masked `error` on failure and optional `tool_out` — as `structuredContent` and the same
+  valid compact JSON in `content[0].text`; `ms` is the total wall time, `prepare_ms` the time before the downstream attempt (or to an early
+  refusal), `upstream_ms` the downstream attempt itself (`callWithRetry` — dial, retry, call, masking and stats inside it — or
+  `nestedInvoke` for a nested path; `0` when no attempt started), so truncation and later processing leave `ms` ≥ `prepare_ms + upstream_ms`
+  (all rounded to whole ms, never negative). `text`/`error` are masked with the whole set's secrets, `data` unwraps one FastMCP
+  `{"result": "<json>"}` or parses JSON text and is masked structurally, `truncated` covers every cut branch, and `isError` is preserved
+  (in Code Mode failures still throw with the envelope in `e.message`). `content[0]` is the JSON envelope and non-text MCP blocks
+  (images, audio, embedded resources) are preserved after it in `content`, counted by the optional `non_text_blocks` field (present only
+  when such blocks exist; nine base keys, ten with `error`, plus optional `non_text_blocks`/`tool_out`); a JSON number matching the
+  secret inventory becomes the string `"***"` while other numbers stay exact via `json.Number`. Text, mixed and raw spills share one
+  machine-readable pointer `_meta["mcprig/tool-out"]` (`original_bytes`, `kept_bytes`, `local_path` for local clients only, `ref` when
+  reachable, and for an HTTP URL `url` equal to `ref` plus `auth` `Authorization: Bearer <ключ набора> + ?t=<токен выгрузки>`; the real
+  set key never appears), copied into the envelope as `tool_out` when present (text, mixed-fallback and raw-fallback spills; a
+  structured cut keeps its pointer only in `_mcprig_truncated`); the marker `[обрезано: …]` carries the same Bearer instruction
+  (`URL: Authorization: Bearer <ключ набора> + ?t=<токен t>`) for clients that read no `_meta`. `maxBytes` bounds the inner result before
+  the envelope is built, so `content[0]` may exceed it by wrapper fields (it is not a total wire limit with the envelope on). A dump write
+  failure after a completed upstream call keeps the upstream outcome with a bounded preview and `[обрезано: полный ответ не сохранён —
+  ошибка выгрузки; вызов выполнен, не повторяйте]`, `truncated: true`, no `tool_out` and no dump.
 
-- `/api/state` adds `authMode` (`none`, `proxy`, `password`, `proxy+password`); the panel shows and handles **Logout** only for password modes via `POST /api/logout`; password login keeps a safe local `next` deep link (query and `#fragment`) through one static script allowed by CSP hash.
+- `/api/state` adds `authMode` (`none`, `proxy`, `password`, `proxy+password`); the panel shows and handles **Logout** only for password modes via `POST /api/logout`; password login keeps a safe local `next` deep link (query and `#fragment`) through one static script allowed by CSP hash. An empty `list_resources` aggregate (no `server`, no server exposes resources) carries a string `hint` pointing to `skills/list` and `read_resource({uri: "skill://mcprig/<server>/<skill>/SKILL.md"})`; `list_prompts`, non-empty answers and the `resources` array contract are unchanged, and skill bodies are never embedded there.
 
 ### Changed
 
 - Meta-tool descriptions and `inputSchema` for all ten tools are rewritten to TDQS v1.3: exact return shapes in Code Mode (`execute`)
   versus raw MCP (`content[0].text` JSON; the eight JSON tools set no `structuredContent`; protocol `_meta` is visible only on raw
-  `result._meta`), `parameters` as an object (a JSON string is rejected on raw MCP), polymorphic `maxBytes` text cuts, FastMCP/envelope
+  `result._meta`), `parameters` as an object (a JSON string is rejected on raw MCP), polymorphic `maxBytes` text cuts (`maxBytes` is
+  256 to 1048576; `0` stays the default 32768 for `invoke_command`/`invoke_many`/`read_resource`/`get_prompt` and "no cap" for catalog
+  tools, while a positive value below 256 is refused as `maxBytes: минимум 256 байт; 0 = по умолчанию (каталоги — без лимита)`, a
+  negative one as `maxBytes: не может быть отрицательным` and one above 1048576 as `maxBytes: допустимо не больше 1048576 байт`; when
+  even the compact worst-case `/tool-out` URL marker cannot fit `maxBytes` on HTTP, the call is refused locally BEFORE the upstream
+  (`maxBytes: URL выгрузки не помещается … вызов не отправлен`; no call, no dump), the same precheck applies to a local client's dump
+  path and `invoke_many` conservatively refuses every element before any call; an unexpected post-call overflow keeps the dump and
+  pointer and honestly says the pointer does not fit, without advising a repeat; a manual `transport.toolOutBase` must be absolute
+  http/https with a host and no userinfo/query/fragment, and an invalid value is rejected or dropped rather than placed in a marker),
+  FastMCP/envelope
   details, and checkable JS `parseMcpCatch`/`unwrapMcpOk` snippets replace the misleading boilerplate; input schemas stay flat (no top-level
   `anyOf`), and the built-in `mcprig-usage` skill is updated to the same contract.
 
@@ -49,7 +70,8 @@ and https://semver.org/.
   first 20 plus `… (показаны первые 20 из N)` with up to three unquoted close-name hints, unknown local tool names suggest up to three
   cached-catalog names (no dial, `strconv.Quote`-quoted and scrubbed), nested/`resolveServer` errors offer no hints. MCP quarantine refusals
   of tools and skills ask for an operator in the panel or the host owner instead of naming `mcprig approve`; the panel and CLI keep the
-  command.
+  command. Differing `command`/`command_name` are refused as `command и command_name должны совпадать` (in `invoke_many` entries with the
+  `calls[i]: ` prefix); equal values and either key alone still work, and a call with neither keeps `укажите command_name (или command)`.
 
 - `describe_commands` overview (without `command_names`) reads no schemas and carries `annotations` (object or `null`), while
   `command_names` entries add `changed: true` for a raw descriptor hash differing from `tools.lock.json` (absent on success, nested paths
@@ -64,10 +86,22 @@ and https://semver.org/.
   later successes or idle unload, so they do not mean a current failure); a `url` userinfo password is masked, a rejected config wins over
   `disabled`/`probe: false`, and `tools`/`description` are always present.
 
-- `invoke_many` entries return `result` in the same unpacked form as `invoke_command`/Code Mode — `structuredContent` directly (or the
-  shortened object with `_mcprig_truncated`), a string for a single text item, the whole result object for policy/quarantine refusals and
-  uncut zero/multiple/non-text items — cut answers reduce to the shortened object or a marker-bearing string; `envelope` stays
-  `invoke_command`-only and inside `calls` rejects the whole batch before execution.
+- `invoke_many` entries return `result` in the same unpacked form as `invoke_command`/Code Mode: the whole `CallToolResult` whenever
+  `structuredContent` comes with a surviving non-text block (cut or uncut; policy/quarantine refusals and zero/multiple content items
+  included), otherwise `structuredContent` directly (or the shortened object with `_mcprig_truncated`), a string for a single text item;
+  a downstream `isError: true` result with a non-text block keeps a bounded `result` in that shape beside `ok: false` and `error` (plain
+  text-only errors keep `result: null`; a failed cut/spill leaves `[обрезано: результат ошибки не удалось сохранить — вложение
+  недоступно]`), and a spill-write failure after an entry's upstream answered keeps that entry's upstream status with a bounded preview
+  and `[обрезано: полный ответ не сохранён — ошибка выгрузки; вызов выполнен, не повторяйте]`, no `error` and no dump; a batch defensive
+  fallback embeds the real spill pointer from `_meta` into the string element. An over-cap batch (1048576 bytes) is still a valid JSON
+  array of `manyAnswer` entries with no `structuredContent`: `ok`, `server`, `command_name`, `ms`, `timeout_ms` and `error` stay on every
+  entry, only `result` (then `error`) values are shortened — dumped to `tool-out/` and replaced by a marker with up to 512 bytes of
+  original text before it (structured/non-text values get the marker alone), degrading to a short origin plus canonical `/tool-out` path
+  and dump token when the full marker does not fit, then to the honest no-pointer notice
+  `[обрезано: результат выгружен; указатель опущен из-за лимита ответа]`; a failed dump write never fails the batch and leaves
+  `[обрезано: результат выгружен не полностью — выгрузка недоступна]`, status fields are the floor, downstream calls are not repeated
+  and `isError: true` of a fully failed batch survives; `envelope` stays `invoke_command`-only and inside `calls` rejects the whole batch
+  before execution.
 
 - The search pipeline's shared 10 s budget starts after catalog collection (the cold catalog keeps its own 4 s budget, now also covering nested `root/child` path resolution); nested `describe_commands` enrichment is bounded by the remaining pipeline budget and expiry keeps ready hits with pending entries; `searchCat`'s 15-minute TTL applies to persisted snapshots while a loaded server's catalog is invalidated live; parallel catalog warm-ups keep an outcome per fingerprint (up to 8), so a timeout of one ends `warming` without a pause while another's success neither hides it nor leaves it `warming`.
 - `_meta.timeoutMs` is returned on real call timeouts and on pre-call `timeout`/`slot_timeout` refusals (ordinary non-timeout refusals carry no `_meta`); envelope, FastMCP and preflight JSON decode numbers with `json.Number` (trailing JSON is rejected), so integers above 2^53 stay exact; preflight accepts top-level `patternProperties` matches under `additionalProperties: false`, checking only top-level key names (values, required keys inside patterns and nested objects are not checked; a malformed pattern disables the unknown-key refusal and matched keys stay in the suggested call); a required `const: null` accepts `null` (another value is refused as `const:null`); dead test-only wrappers and an unused permission-helper argument were removed without rule changes.
@@ -85,15 +119,21 @@ and https://semver.org/.
   marker field; dump type is a `.raw` sidecar (`call_tool_result_v1`) written by both full raw dump paths (mixed spill and raw
   fallback for a small or unsupported `structuredContent` beside non-text `Content` over the limit; text spills have no
   `.raw`), served over HTTP as `X-Mcprig-Dump-Kind` and never read from user JSON (ordinary JSON carrying any old marker stays
-  text; raw fallback sets no `_meta["mcprig/tool-out"]`, text spill sets `local_path`), while `original_bytes` stays the compact `structuredContent` size, shares one
-  `maxBytes` budget between `content[0]` and encoded non-text blocks (blocks are reserved first, `content[0]` is cut to the
-  remainder, and the total stays within `maxBytes`; counted by `non_text_blocks` in an envelope), drops a block that does not fit
-  or leaves too little while it stays intact in the dump, retries a structural cut at full `maxBytes` without attachments when
-  the JSON-object skeleton fits the full cap but not the reserved budget (preserving `StructuredContent`; text fallback only
-  when the structure cannot fit the full cap or the root is not an object), and nested restore recognises the raw dump by that
-  kind metadata independent of wire blocks, restores mixed structural/text-fallback dumps with their attachments (including an
-  attachment that existed only in the inner dump), and keeps delivered non-text blocks when the inner dump is unreachable
-  (only the text marker and inner `ref`/`?t=` are replaced). A FastMCP `{"result":"<json>"}` wrapper over `maxBytes` is cut structurally
+  text; text, mixed and raw spills all set `_meta["mcprig/tool-out"]` with `url`/`auth` only for an HTTP URL and `local_path` for local clients), while `original_bytes` stays the compact `structuredContent` size, shares one
+  `maxBytes` budget between `content[0]` and encoded non-text blocks (the longest marker and the minimal structural skeleton are
+  reserved first, then blocks are selected smaller-first into the remaining budget with their original order kept, `content[0]` is cut
+  to what is left, and the total stays within `maxBytes`; an envelope counts the original pre-trim blocks in `non_text_blocks` but
+  carries beside it only the blocks kept in the cut result — a dropped block stays in the dump/pointer, not on the wire); a JSON tree
+  deeper than 128 levels or over 262144 total path slots skips the structural walk into the text/raw fallback; a block that does not fit is skipped
+  without dropping others and stays intact in the dump; a raw fallback previews the original text content (never serialized
+  `CallToolResult` JSON or base64) and keeps fitting blocks; retries a structural cut at full `maxBytes` keeping any attachment that
+  still fits when the JSON-object skeleton fits the full cap but not the reserved budget (preserving `StructuredContent`; text
+  fallback only when the structure cannot fit the full cap or the root is not an object); and nested restore recognises the raw dump
+  by that kind metadata independent of wire blocks, accepts a raw dump without `structuredContent` when its `content` carries a
+  non-text block (plain text-only JSON stays text; origin checks unchanged), restores mixed structural/text-fallback dumps with their
+  attachments (including an attachment that existed only in the inner dump), keeps delivered non-text blocks when the inner dump
+  is unreachable (only the text marker and inner `ref`/`?t=` are replaced), and reports an unreadable inner dump with a neutral note
+  that exposes no absolute path. A FastMCP `{"result":"<json>"}` wrapper over `maxBytes` is cut structurally
   instead: `{"result":"<shrunk JSON>","_mcprig_truncated":{…}}` with valid compact JSON in `result` (longest prefix of untouched elements;
   inner arrays shrink, scalar keys stay; one giant element gives `"[]"` and `returned_items: 0`; tiny cap or non-JSON keeps the text
   branch); `envelope.data` unwraps it to a clean array or a map with the marker; `invoke_many` and nested paths share the shape, restore old
@@ -102,7 +142,7 @@ and https://semver.org/.
 
 - `list_resources` and `list_prompts` return `[]` for an empty server with `server` and `{"resources": []}` / `{"prompts": []}` (valid
   JSON) instead of `{}` when no server exposes the surface; `read_resource` answers a `skill://` URI with an extra `server` parameter with a
-  clear error asking for `uri` alone before checking the server's `expose`, while downstream resources still require `server` and `expose`; a nil resource, prompt or prompt argument from an upstream becomes a local server error (`ресурсы: элемент N пуст`, `промпты: …`) instead of a panic, and that server's `{"error": …}` in an aggregate answer.
+  clear error asking for `uri` alone before checking the server's `expose`, while downstream resources still require `server` and `expose`; a nil resource, prompt or prompt argument from an upstream becomes a local server error (`ресурсы: элемент N пуст`, `промпты: …`) instead of a panic, and that server's `{"error": …}` in an aggregate answer. The `read_resource`/`skills/get` refusal for `skills` counts a server with `skillsDir` (not only `expose: skills`) as a skill carrier and names such servers, pointing at `read_resource` by `skill://` URI instead of the `server` parameter; with no skill server it suggests adding `"skills"` to `expose` or setting `skillsDir`.
 
 - Proxy-generated error text is secret-scrubbed: quarantine and lock-failure messages, per-server `{"error": …}` values of partial
   listings, `read_resource` errors, unknown-server and nested-path errors and `serverProblem`/`ConfigError` in
@@ -111,11 +151,13 @@ and https://semver.org/.
 
 - Preflight checks are shared by `invoke_command`, nested paths and `invoke_many`: required fields, top-level simple types (with
   `JSON.stringify` hint; `nullable`/`anyOf`/`oneOf`/`enum` null rules; composite top-level schemas skip `required` but keep type checks),
-  the suggested call with `<field>` placeholders, unknown keys refused under `additionalProperties: false` even alone (`неизвестные
-  параметры (схема запрещает additionalProperties)`), exact case/`_`/`-` typos of one declared property refused with a hint in open schemas,
-  other extra keys passing through, and missing/type refusals keeping the unknown-keys line with its verdict; names are checked against
-  `properties`/`required` (`patternProperties` ignored); refusals are scrubbed, `invoke_many` entries fail alone with `ok: false`,
-  all-failed batches are `isError: true`.
+  simple string enums refused locally with the allowed values listed in Russian and the sent value not echoed (non-simple/`const`/non-string
+  values stay upstream), the suggested call with `<field>` placeholders, strict unknown-key refusal (`additionalProperties: false` always;
+  absent only on flat schemas with `properties`; `additionalProperties: true`, schema-map, no-properties and conditional/reference/dependent/
+  `unevaluated*` schemas stay open) with known keys listed, a local-rejection notice and a hint, exact case/`_`/`-` typos of one declared
+  property refused with a hint, and no refusal promising unknown-key forwarding (nested, `invoke_command` and
+  `invoke_many` alike); names are checked against `properties`/`required`/`patternProperties`; refusals are scrubbed, `invoke_many` entries
+  fail alone with `ok: false`, all-failed batches are `isError: true`.
 
 - Secret scrubbing selects actual secrets instead of every 8-character `env`/`headers` value: secret-named keys from 4 characters
   (attribute names like `AUTH_MODE`/`COOKIE_PATH` stay visible), `Authorization` forms, cookies, URL/JDBC/DSN/connection-string credentials,
@@ -123,8 +165,10 @@ and https://semver.org/.
   and a skill frontmatter with an explicit secret is refused. Refusal message/label tails trim a partial secret prefix at the 8192-byte scan
   bound for secrets of 4+ bytes; prefixes of longer secrets cut before scanning remain a known limit. JSON numbers whose literal matches the inventory (including equivalent notation like `1e21`/`1e+21`) become the string `"***"` in `structuredContent`, JSON text and FastMCP wrappers while other large numbers stay exact (`json.Number`, no float64 rounding). Ordinary answers (bare `TextContent`, FastMCP `result` strings, `invoke_many` entries and proxy error texts) and envelope non-text block metadata/URI text are scrubbed with the whole set's inventory (binary data unchanged), `ResourceLink` and embedded resource URIs masking literal and numeric secrets at URI token boundaries and in decoded userinfo/path/query/fragment components with the `ScrubSecrets` rules (longest-first, 8+ anywhere, 4–7 whole-token; both form `+`-as-space and literal `+` query decoding for partially percent-encoded secrets; `%2B`/`%40`/`%2F`/`%3D`, `1e+21`/`1e%2B21`; linear span collection, overlapping spans unioned, only matched raw spans replaced, non-secret URLs byte-for-byte, binary blobs untouched) and their name/title/description/MIME fields using the JSON-aware text mask; JSON objects/arrays are parsed with `json.Number` and structurally masked before deciding nothing changed, plain text also masks numeric tokens matching the inventory, and numeric normalization compares mantissa and exponent with bounded literal length/exponent (no power blowup on `1e100000000`).
 
-- A call timeout (`timeoutMs`, `requestTimeout` or sandbox `timeoutSec`) cancels the hung downstream call and drops the shared server
-  session; it bounds the whole `invoke_command` call, preparation included (`resolveServer`, catalog/quarantine reads, nested
+- A call timeout (`timeoutMs`, `requestTimeout` or sandbox `timeoutSec`) cancels the hung downstream call, detaches the hung server
+  session from the cache at once and closes it in the background, so the next call opens a fresh session (a fresh process for stdio)
+  while a parallel call already in flight on the old session finishes normally (the SDK's graceful close waits for its in-flight
+  requests); it bounds the whole `invoke_command` call, preparation included (`resolveServer`, catalog/quarantine reads, nested
   `describe_commands`, preflight, rate limit, slot wait), and `invoke_many` entry budgets include `resolveServer`; early validation runs
   before the budget, exhausting it during preparation returns the timeout text (ordinary `ok: false` envelope) and sends no `tools/call`,
   only the call's own deadline decides a timeout, and a client `context.Canceled` before start is not recorded.
@@ -141,8 +185,11 @@ and https://semver.org/.
   dropped on `tools/list_changed`, explicit `refresh` (`list_commands` for any address, `describe_commands` for a non-nested server/set) and
   entry/config changes; idle-unloaded servers answer from a valid snapshot without dialing while per-caller policies/`read_only` apply over
   it; the BM25 corpus is cached per catalog/aliases fingerprint in stable `(server, command_name, description)` order (ties by shorter
-  `command_name`, then `server`), `score_kind` is `bm25` (`score == score_raw`) or `rrf`, and a static Russian word-form table adds English
-  terms with `synonymBoost` 0.4 on a second pass (English queries unchanged; words outside it are not translated); cold collection is capped
+  `command_name`, then `server`), `score_kind` is `bm25` (`score == score_raw`) or `rrf`, and a static Russian word-form table of 66 forms
+  adds English terms with `synonymBoost` 0.4 on a second pass (search/log/deploy/declaration groups included; `символ` only `symbol`,
+  `определение` `definition`/`declaration`/`symbol`; English queries unchanged; words outside it are not translated, including `найди`):
+  `поиск символа в коде` ranks `serena/find_symbol` first globally and with `read_only`, while with `server` narrowed the top three hold no
+  edit tools and `find_symbol` is fifth (known limitation); BM25/DF, `filterReadOnlyHits` and the `read_only` default-deny are unchanged; cold collection is capped
   at `searchCatalogBudget` 4 s, unfinished servers go to sorted `pending_servers` with `index_complete: false` and explicit errors
   (including `requestTimeout` with `context deadline exceeded`) stay in `unavailable`; `changed: true` compares raw descriptors before
   scrubbing, empty/missing lock adds nothing and an unreadable lock marks every final hit (nested included).

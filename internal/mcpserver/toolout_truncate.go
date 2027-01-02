@@ -11,6 +11,22 @@ import (
 	"unicode/utf8"
 )
 
+// structuredMaxDepth bounds the JSON nesting the structural cut may walk.
+// collectArrays/clearArrays/replaceAt recurse and copy the path at every node
+// (O(nodes × depth) memory), so deeper answers go to the existing text/raw
+// fallback instead; 128 keeps recursion and path copies small while covering
+// real tool payloads (typical depth is under 20).
+const structuredMaxDepth = 128
+
+// structuredPathSlotBudget bounds the total path-slot cost of walking a
+// decoded tree: collectArrays creates a copied path slice (depth slots) for
+// every child node, so a wide tree below the depth cap can still allocate
+// quadratically in total size. 262144 slots (about 3-4 MiB of copied path
+// headers at the depth cap) covers ordinary wide payloads such as 1000 arrays
+// of five small objects (~100k slots), while pathological wide/deep trees
+// still take the existing honest text fallback with the dump preserved.
+const structuredPathSlotBudget = 262144
+
 // structuredCut carries the decoded copy of a structuredContent answer through
 // the deterministic array-prefix search. Values (map keys, strings, numbers,
 // UUIDs) are never touched; only array lengths shrink.
@@ -112,6 +128,92 @@ func truncateStructuredTreeExact(compact []byte, maxBytes int, ref, localPath st
 	return sc.root, out, true, nil
 }
 
+// structuredTooDeep reports whether compact or the JSON inside a FastMCP
+// {"result":"<json>"} wrapper nests deeper than structuredMaxDepth. The wrapper
+// hides its depth inside a string, so jsonMaxDepth(compact) alone cannot see it.
+func structuredTooDeep(compact []byte) bool {
+	if jsonMaxDepth(compact) > structuredMaxDepth {
+		return true
+	}
+	var root map[string]json.RawMessage
+	if err := json.Unmarshal(compact, &root); err != nil || len(root) != 1 {
+		return false
+	}
+	raw, ok := root["result"]
+	if !ok {
+		return false
+	}
+	var s string
+	if err := json.Unmarshal(raw, &s); err != nil {
+		return false
+	}
+	return jsonMaxDepth([]byte(s)) > structuredMaxDepth
+}
+
+// structuredPathBudgetExceeded measures the path-copy cost of the structural
+// walk without recursion or path slices: every tree node contributes one slot
+// per path element (its depth), matching the childPath copies made by
+// collectArrays and clearArrays. It runs after decode and before any path
+// collection, so a wide tree falls back before allocating those paths.
+func structuredPathBudgetExceeded(root any) bool {
+	type frame struct {
+		node   any
+		depth  int
+		keys   []string
+		keyIdx int
+		arr    []any
+		arrIdx int
+	}
+	slots := 0
+	stack := make([]frame, 0, structuredMaxDepth)
+	push := func(v any, depth int) bool {
+		slots += depth
+		if slots > structuredPathSlotBudget {
+			return false
+		}
+		f := frame{node: v, depth: depth}
+		switch t := v.(type) {
+		case map[string]any:
+			f.keys = make([]string, 0, len(t))
+			for k := range t {
+				f.keys = append(f.keys, k)
+			}
+		case []any:
+			f.arr = t
+		}
+		stack = append(stack, f)
+		return true
+	}
+	if !push(root, 1) {
+		return true
+	}
+	for len(stack) > 0 {
+		top := &stack[len(stack)-1]
+		switch t := top.node.(type) {
+		case map[string]any:
+			if top.keyIdx < len(top.keys) {
+				k := top.keys[top.keyIdx]
+				top.keyIdx++
+				if !push(t[k], top.depth+1) {
+					return true
+				}
+				continue
+			}
+		case []any:
+			if top.arrIdx < len(top.arr) {
+				v := top.arr[top.arrIdx]
+				top.arrIdx++
+				if !push(v, top.depth+1) {
+					return true
+				}
+				continue
+			}
+		}
+		stack = stack[:len(stack)-1]
+	}
+	return false
+}
+
 // parseFastMCPWrap recognizes the FastMCP {"result":"<json>"} wrapper: a JSON
 // object with exactly one key result holding a string that is itself a JSON
 // array or object. Anything else stays on the regular structural/text path.
@@ -171,8 +273,14 @@ func fitFastMCPWrap(ctx context.Context, compact []byte, maxBytes int, ref, loca
 	if ctxCanceled(ctx) {
 		return nil, nil, false, nil
 	}
+	if structuredTooDeep(compact) {
+		return nil, nil, false, nil
+	}
 	inner, ok := parseFastMCPWrap(compact)
 	if !ok {
+		return nil, nil, false, nil
+	}
+	if structuredPathBudgetExceeded(inner) {
 		return nil, nil, false, nil
 	}
 	totalItems := countItems(inner)
@@ -373,6 +481,9 @@ func fitFastMCPWrap(ctx context.Context, compact []byte, maxBytes int, ref, loca
 // so the skeleton starts all-zero. The root _mcprig_truncated key is reserved
 // and replaced with our header; descriptors under it become unreachable.
 func newStructuredCut(compact []byte, ref, localPath string) (*structuredCut, bool, error) {
+	if structuredTooDeep(compact) {
+		return nil, false, nil
+	}
 	dec := json.NewDecoder(bytes.NewReader(compact))
 	dec.UseNumber()
 	var decoded any
@@ -381,6 +492,9 @@ func newStructuredCut(compact []byte, ref, localPath string) (*structuredCut, bo
 	}
 	root, ok := decoded.(map[string]any)
 	if !ok {
+		return nil, false, nil
+	}
+	if structuredPathBudgetExceeded(root) {
 		return nil, false, nil
 	}
 	sc := &structuredCut{

@@ -753,6 +753,34 @@ const nestedRestoreMaxBytes = 16 << 20
 // нет своего дедлайна.
 const nestedRestoreTimeout = 30 * time.Second
 
+// nestedReadAll is a seam for read-failure tests; production uses io.ReadAll.
+var nestedReadAll = io.ReadAll
+
+// nestedReadError keeps filesystem/transport read causes (which may carry
+// absolute paths) out of client-visible nested restore notes while preserving
+// errors.Is/errors.As for callers and tests.
+type nestedReadError struct{ cause error }
+
+func (e nestedReadError) Error() string {
+	return "чтение выгрузки внутреннего набора"
+}
+func (e nestedReadError) Unwrap() error { return e.cause }
+
+// nestedFetchError keeps network causes reachable for errors.Is/As while the
+// client-visible Error() never names the internal URL, path or dump token.
+type nestedFetchError struct {
+	cause  error
+	status int
+}
+
+func (e nestedFetchError) Error() string {
+	if e.status != 0 {
+		return fmt.Sprintf("запрос выгрузки внутреннего набора: HTTP %d", e.status)
+	}
+	return "запрос выгрузки внутреннего набора"
+}
+func (e nestedFetchError) Unwrap() error { return e.cause }
+
 // restoreNestedAnswer возвращает полный ответ, если внутренний набор усек его
 // своим truncateResult. Внутренний предел (1 МиБ) срабатывает раньше внешнего,
 // а его маркер ведёт в выгрузку, недоступную клиенту внешнего набора; поэтому
@@ -806,8 +834,8 @@ func (m *Manager) restoreNestedAnswer(ctx context.Context, e *entry, res *mcp.Ca
 			// нетекстовые блоки остаются клиенту.
 			cp := *res
 			note := "полный ответ внутреннего набора недоступен: " + err.Error() +
-				"; токен выгрузки убран, путь или маркер могут остаться"
-			content := []mcp.Content{&mcp.TextContent{Text: stripNestedSpillToken(text.Text) + "\n[" + note + "]"}}
+				"; токен выгрузки убран, указатель на выгрузку внутреннего набора убран"
+			content := []mcp.Content{&mcp.TextContent{Text: scrubNestedRef(text.Text, ref) + "\n[" + note + "]"}}
 			content = append(content, nonTextContent(res.Content)...)
 			cp.Content = content
 			return &cp
@@ -860,7 +888,13 @@ func decodeNestedRawDump(full string) (*mcp.CallToolResult, bool) {
 	if err := dec.Decode(&trailing); err != io.EOF {
 		return nil, false
 	}
-	if dumped.StructuredContent == nil || len(dumped.Content) == 0 {
+	if len(dumped.Content) == 0 {
+		return nil, false
+	}
+	// A raw dump without structuredContent is valid only when it carries a
+	// non-text block (image/resource); plain text JSON stays text, not a typed
+	// CallToolResult.
+	if dumped.StructuredContent == nil && isTextOnly(dumped.Content) {
 		return nil, false
 	}
 	return &dumped, true
@@ -1130,9 +1164,9 @@ func readLocalNestedDumpKind(path, token string) (string, string, error) {
 		return "", "", errors.New("выгрузка внутреннего набора не найдена")
 	}
 	defer func() { _ = f.Close() }()
-	data, err := io.ReadAll(io.LimitReader(f, nestedRestoreMaxBytes+1))
+	data, err := nestedReadAll(io.LimitReader(f, nestedRestoreMaxBytes+1))
 	if err != nil {
-		return "", "", fmt.Errorf("чтение выгрузки: %w", err)
+		return "", "", nestedReadError{cause: err}
 	}
 	if len(data) > nestedRestoreMaxBytes {
 		return "", "", fmt.Errorf("полный ответ больше %d МиБ", nestedRestoreMaxBytes>>20)
@@ -1166,7 +1200,7 @@ func (m *Manager) fetchNestedDumpKind(ctx context.Context, e *entry, name, token
 	}
 	u, err := url.Parse(srv.URL)
 	if err != nil {
-		return "", "", fmt.Errorf("url внутреннего набора: %w", err)
+		return "", "", nestedFetchError{cause: err}
 	}
 	redacted := u.Scheme + "://" + u.Host + "/tool-out/" + name
 	target := redacted
@@ -1175,7 +1209,7 @@ func (m *Manager) fetchNestedDumpKind(ctx context.Context, e *entry, name, token
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
-		return "", "", err
+		return "", "", nestedFetchError{cause: err}
 	}
 	var transport http.RoundTripper
 	if len(srv.Headers) > 0 {
@@ -1188,26 +1222,17 @@ func (m *Manager) fetchNestedDumpKind(ctx context.Context, e *entry, name, token
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		// url.Error называет полный адрес запроса, включая ?t=: текст уходит
-		// клиенту, поэтому query заменяем redacted-адресом без токена. При
-		// редиректе url.Error несёт адрес последнего хопа, а не target, —
-		// поэтому гасим и само значение токена в обоих видах.
-		msg := strings.ReplaceAll(err.Error(), target, redacted)
-		if token != "" {
-			for _, v := range [2]string{url.QueryEscape(token), token} {
-				msg = strings.ReplaceAll(msg, "?t="+v, "")
-				msg = strings.ReplaceAll(msg, v, "***")
-			}
-		}
-		return "", "", fmt.Errorf("GET /tool-out: %s", msg)
+		// The cause (url.Error) carries the internal host/path/token; keep it
+		// reachable via Unwrap but never in the client-visible text.
+		return "", "", nestedFetchError{cause: err}
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return "", "", fmt.Errorf("GET /tool-out: %s", resp.Status)
+		return "", "", nestedFetchError{status: resp.StatusCode}
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, nestedRestoreMaxBytes+1))
+	data, err := nestedReadAll(io.LimitReader(resp.Body, nestedRestoreMaxBytes+1))
 	if err != nil {
-		return "", "", fmt.Errorf("чтение /tool-out: %w", err)
+		return "", "", nestedReadError{cause: err}
 	}
 	if len(data) > nestedRestoreMaxBytes {
 		return "", "", fmt.Errorf("полный ответ больше %d МиБ", nestedRestoreMaxBytes>>20)
@@ -1264,15 +1289,17 @@ func annotateNestedCut(res *mcp.CallToolResult, text string, cause error) *mcp.C
 	if out, ok := annotateStructuredCut(res, structuredNote); ok {
 		return out
 	}
-	// В текстовых ветках токен выгрузки убран, но путь и сам маркер могут
-	// остаться — обещать «указатель убран» здесь нельзя.
-	textNote := baseNote + "; токен выгрузки убран, путь или маркер могут остаться"
+	// In text branches the inner dump address is replaced with a neutral
+	// placeholder: a failed restore must not expose an inner absolute path or
+	// URL to the outer client.
+	textNote := baseNote + "; токен выгрузки убран, указатель на выгрузку внутреннего набора убран"
+	ref := nestedCutRef(text)
 	var v any
 	if json.Unmarshal([]byte(text), &v) == nil {
 		switch t := v.(type) {
 		case map[string]any:
 			if s, ok := t["_truncated"].(string); ok {
-				t["_truncated"] = stripNestedSpillToken(s) + "; " + textNote
+				t["_truncated"] = scrubNestedRef(s, ref) + "; " + textNote
 				if raw, err := json.Marshal(t); err == nil {
 					return replaceResultText(res, string(raw))
 				}
@@ -1280,7 +1307,7 @@ func annotateNestedCut(res *mcp.CallToolResult, text string, cause error) *mcp.C
 		case []any:
 			if n := len(t); n > 0 {
 				if s, ok := t[n-1].(string); ok {
-					t[n-1] = stripNestedSpillToken(s) + "; " + textNote
+					t[n-1] = scrubNestedRef(s, ref) + "; " + textNote
 					if raw, err := json.Marshal(t); err == nil {
 						return replaceResultText(res, string(raw))
 					}
@@ -1288,7 +1315,74 @@ func annotateNestedCut(res *mcp.CallToolResult, text string, cause error) *mcp.C
 			}
 		}
 	}
-	return replaceResultText(res, stripNestedSpillToken(text)+"\n["+textNote+"]")
+	return replaceResultText(res, scrubNestedRef(text, ref)+"\n["+textNote+"]")
+}
+
+// nestedHiddenRef replaces an unreachable inner dump address in client text.
+const nestedHiddenRef = "[выгрузка внутреннего набора недоступна]"
+
+// scrubNestedRef hides the inner dump address from client-visible marker text
+// after a failed restore: ?t= tokens, the URL/path in the marker and the local
+// file clause all become a neutral placeholder, so no inner absolute path is
+// disclosed to a remote client.
+func scrubNestedRef(s, ref string) string {
+	s = stripNestedSpillToken(s)
+	if ref != "" {
+		base, _, _ := strings.Cut(ref, "?")
+		for _, v := range []string{ref, base} {
+			if v != "" {
+				s = strings.ReplaceAll(s, v, nestedHiddenRef)
+			}
+		}
+	}
+	return scrubLocalFileClausesInMarkers(s)
+}
+
+// scrubLocalFileClausesInMarkers drops the local-file clause only from
+// recognized truncation marker sections, in one left-to-right pass. A preview
+// that happens to contain «локальный файл — …» before the real marker is
+// kept untouched; every marker section (including repeated ones) is cleaned.
+func scrubLocalFileClausesInMarkers(s string) string {
+	const (
+		localClause = "локальный файл — "
+		nextClause  = ", полный ответ — "
+	)
+	if !strings.Contains(s, localClause) {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	pos := 0
+	for {
+		liRel := strings.Index(s[pos:], localClause)
+		if liRel < 0 {
+			b.WriteString(s[pos:])
+			return b.String()
+		}
+		li := pos + liRel
+		// A truncation marker begins a line (or the remaining text at pos);
+		// a bracket in the middle of a preview line is ordinary user text.
+		lineStart := pos
+		if nl := strings.LastIndexAny(s[pos:li], "\r\n"); nl >= 0 {
+			lineStart = pos + nl + 1
+		}
+		if !strings.HasPrefix(s[lineStart:li], "[обрезано: ") &&
+			!strings.HasPrefix(s[lineStart:li], "ответ усечён: ") {
+			// Preview text, not a truncation marker: keep it as is.
+			b.WriteString(s[pos : li+len(localClause)])
+			pos = li + len(localClause)
+			continue
+		}
+		b.WriteString(s[pos:li])
+		rest := li + len(localClause)
+		if j := strings.Index(s[rest:], nextClause); j >= 0 {
+			pos = rest + j + 2 // keep «полный ответ — » after the separator
+		} else if end := strings.IndexAny(s[rest:], "]\n\r"); end >= 0 {
+			pos = rest + end
+		} else {
+			pos = len(s)
+		}
+	}
 }
 
 // stripNestedSpillToken убирает ВСЕ вхождения ?t=<token> из текстового
@@ -1297,11 +1391,15 @@ func annotateNestedCut(res *mcp.CallToolResult, text string, cause error) *mcp.C
 // трогаем — их читает человек). Тексты без ?t= не меняются.
 func stripNestedSpillToken(s string) string {
 	const marker = "?t="
-	for {
-		i := strings.Index(s, marker)
-		if i < 0 {
-			return s
-		}
+	first := strings.Index(s, marker)
+	if first < 0 {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	last := 0
+	for i := first; i >= 0; {
+		b.WriteString(s[last:i])
 		j := i + len(marker)
 		for j < len(s) {
 			c := s[j]
@@ -1310,8 +1408,14 @@ func stripNestedSpillToken(s string) string {
 			}
 			j++
 		}
-		s = s[:i] + s[j:]
+		last = j
+		i = strings.Index(s[last:], marker)
+		if i >= 0 {
+			i += last
+		}
 	}
+	b.WriteString(s[last:])
+	return b.String()
 }
 
 // annotateStructuredCut добавляет note в _mcprig_truncated structured-ответа,

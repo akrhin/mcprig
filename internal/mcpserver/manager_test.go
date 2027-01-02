@@ -25,8 +25,11 @@ func upstream(ctx context.Context) (*mcp.ClientSession, error) {
 	s := mcp.NewServer(&mcp.Implementation{Name: "downstream", Version: "test"}, nil)
 	for _, name := range []string{"echo", "danger-zone", "boom"} {
 		s.AddTool(&mcp.Tool{
-			Name:        name,
-			InputSchema: objectSchema(map[string]any{"text": map[string]any{"type": "string"}}),
+			Name: name,
+			InputSchema: objectSchema(map[string]any{
+				"text": map[string]any{"type": "string"},
+				"ms":   map[string]any{"type": "integer"},
+			}),
 		}, func(_ context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			if name == "boom" {
 				return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{
@@ -535,8 +538,8 @@ func TestInvokeCommandAliasConflict(t *testing.T) {
 	if !res.IsError {
 		t.Fatal("расходящиеся имена должны отвергаться")
 	}
-	if text := resultText(t, res); !strings.Contains(text, "укажите command_name (или command)") {
-		t.Fatalf("нет подсказки выбрать одно имя: %q", text)
+	if text := resultText(t, res); !strings.Contains(text, "command и command_name должны совпадать") {
+		t.Fatalf("нет ошибки расхождения имён: %q", text)
 	}
 	if n := atomic.LoadInt32(&dials); n != 0 {
 		t.Fatalf("отвергнутый вызов не должен ходить в апстрим: %d", n)

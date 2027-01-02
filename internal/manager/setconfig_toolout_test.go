@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -62,6 +63,9 @@ func TestBuildSetConfigCarriesToolOutBase(t *testing.T) {
 		{"public url keeps its own port", "https://panel.example:8443", "0.0.0.0", "https://panel.example:8443"},
 		{"plain http public url keeps port", "http://192.0.2.5:9088", "0.0.0.0", "http://192.0.2.5:9088"},
 		{"public url query dropped", "https://panel.example?x=1", "0.0.0.0", "https://panel.example"},
+		{"public url userinfo rejected", "https://user:pass@panel.example", "0.0.0.0", ""},
+		{"public url fragment dropped", "https://panel.example/#frag", "0.0.0.0", "https://panel.example"},
+		{"unparseable public url rejected", "http://[::1?token=secret", "0.0.0.0", ""},
 		{"unspecified public host promises nothing", "http://0.0.0.0:9088", "127.0.0.1", ""},
 		{"ipv6 zero public host promises nothing", "http://[::]:9088", "127.0.0.1", ""},
 		{"bind ip is not a panel-written base", "", "127.0.0.1", ""},
@@ -87,6 +91,11 @@ func TestBuildSetConfigCarriesToolOutBase(t *testing.T) {
 			}
 			if out.Transport.ToolOutBase != c.want {
 				t.Fatalf("toolOutBase = %q, ожидалось %q", out.Transport.ToolOutBase, c.want)
+			}
+			for _, secret := range []string{"pass@", "token=secret", "#frag"} {
+				if strings.Contains(string(body), secret) {
+					t.Fatalf("set config leaked unsafe public URL part %q", secret)
+				}
 			}
 		})
 	}
