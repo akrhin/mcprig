@@ -2,22 +2,27 @@
 
 - **Дата:** 2027-01-01; финальная приёмка — 2027-01-02.
 - **Этап:** ветка `fix/agent-ux-unified-plan` от `gh/dev` `d0d62b4`
-  (merge PR #166, P7 `fix/p6-residual-hardening`); HEAD `bebc465`
-  (+ последующий фикс-коммит по CI после ревью), PR
-  [#169](https://github.com/akrhin/mcprig/pull/169) открыт в `gh/dev`.
-  Релиз не выполняется; `master`, теги, хост-конфиг и хост-скиллы не
+  (merge PR #166, P7 `fix/p6-residual-hardening`); коммиты `bebc465`
+  `feat(agent-ux): единый план контракта мета-тулов M-01..M-13`, `d8de035`
+  `fix(mcprig): замечания CI lint/gitleaks и финальная приёмка в доках`,
+  `958f77f` `test(mcprig): платформо-устойчивый maxBytes и gitleaksignore
+  для истории` — HEAD `958f77f`. PR
+  [#169](https://github.com/akrhin/mcprig/pull/169) — OPEN, MERGEABLE,
+  base `gh/dev`, head `fix/agent-ux-unified-plan` (не мержился). Релиз не
+  выполняется; `master`, `dev`, теги, хост-конфиг и хост-скиллы не
   трогаются.
 - **Статус:** P0 (M-01/M-02/M-03) и P1-pointer (M-04/M-05/M-09/M-07 п.4)
-  реализованы в рабочем дереве; M-06/M-07/M-10/M-11 реализованы, M-12 —
-  разгрузка не выполнена, контракт синхронизирован; фаза Docs-final (ADR
+  реализованы и закоммичены (`bebc465`); M-06/M-07/M-10/M-11 реализованы,
+  M-12 — разгрузка не выполнена, контракт синхронизирован; фаза Docs-final (ADR
   [0021](../decisions/0021-agent-ux-unified-plan.md),
   `docs/CURRENT-GOAL.md`, этот файл) завершена; финальные ворота
   Docs-final (validator на итоговом дереве) — PASS. Финальная приёмка
-  2027-01-02 (оркестратор) — PASS: `bash scripts/gate.sh` — GATE OK EXIT=0,
-  `bash scripts/gate.sh --full` — GATE OK (full) EXIT=0, живая приёмка
-  PLAN §5 на бинаре из `bebc465` — PASS, финальные ревью — arbiter APPROVE
-  WITH MINOR, proctor APPROVE WITH MINOR/ADEQUATE, paladin APPROVE;
-  подробности — в разделе «Финальная приёмка» ниже.
+  2027-01-02 (оркестратор) — PASS: `bash scripts/gate.sh` и
+  `bash scripts/gate.sh --full` — EXIT=0 на `d8de035`; живая приёмка
+  PLAN §5 на бинаре из `958f77f` — PASS (13 проверок); CI PR #169 run
+  `53240918727` на `958f77f` — все 16 проверок PASS; финальные ревью —
+  arbiter APPROVE WITH MINOR, proctor APPROVE WITH MINOR/ADEQUATE,
+  paladin APPROVE (прежние blocker/major закрыты); подробности — ниже.
 - **Провенанс:** цель и ограничения — `human-set`; единый план и решения —
   `agent-proposed` ([PLAN.md](../history/audits/2027-01-01-agent-ux-unified/PLAN.md)
   §2/§5, ревью
@@ -39,23 +44,44 @@
 
 ## Финальная приёмка (2027-01-02)
 
-- **Ворота (оркестратор):** `bash scripts/gate.sh` — GATE OK EXIT=0;
-  `bash scripts/gate.sh --full` — GATE OK (full) EXIT=0; axe-core@4.14.1
-  через временный `NODE_PATH`, песочница/панель 45/45, GUI 27/27,
-  contract-e2e, deploy-matrix, IMAGE SMOKE OK.
-- **Живая приёмка PLAN §5 на бинаре из `bebc465` — PASS:** initialize; MCP
-  без токена 401; tools/list 10; list_commands; envelope+tool_out;
-  GET /tool-out с Bearer+t 200, без Authorization 401, без t отказ;
-  maxBytes 100 отказ; preflight unknown key отказ; invoke_many >1 MiB —
-  валидный JSON-массив с 2 ok; skills resource read 13461 Б;
-  read_resource meta-tool; list_resources hint.
+- **Коммиты:** `bebc465` (`feat(agent-ux): единый план контракта мета-тулов
+  M-01..M-13`), `d8de035` (`fix(mcprig): замечания CI lint/gitleaks и
+  финальная приёмка в доках`), `958f77f` (`test(mcprig):
+  платформо-устойчивый maxBytes и gitleaksignore для истории`) — HEAD
+  `958f77f`.
+- **Ворота (оркестратор):** на `d8de035` `bash scripts/gate.sh` — GATE OK
+  EXIT=0; `bash scripts/gate.sh --full` — GATE OK (full) EXIT=0: axe-core@4.14.1
+  через временный `NODE_PATH`, хост не менялся; песочница все прошли,
+  приёмка панели 45/45, GUI 27/27, contract-e2e PASS, deploy matrix OK,
+  image smoke OK (логи `gate-final.log`, `gate-full-final.log`). На `958f77f`
+  локальный gate-958 упал только на известных тайминг-флейках
+  `internal/manager` (reload-бюджет под внешней нагрузкой хоста:
+  посторонний corp-messager jest ~88% CPU); изолированный
+  `go test ./internal/manager -race` — PASS, CI verify на `958f77f` — PASS;
+  `958f77f` меняет только тесты (`.gitleaksignore`,
+  `agent_ux_p0_test.go`, `agent_ux_p1_test.go`).
+- **CI:** PR #169 run `53240918727` на `958f77f` — все проверки PASS:
+  verify, lint, secrets, acceptance, macos, windows, docker, contract-e2e,
+  sandbox-e2e, docs, web, vuln, CodeQL, dependency-review, review — 16
+  проверок SUCCESS.
+- **Живая приёмка на бинаре из `958f77f` — PASS (13 проверок,
+  `live-scenario-958.log`):** initialize; MCP без токена 401; tools/list 10;
+  list_commands; invoke_command envelope+tool_out; GET /tool-out с Bearer+t
+  200 / без Authorization 401 / без t отказ; maxBytes < 256 отказ; preflight
+  unknown key отказ; invoke_many >1 MiB — валидный JSON с 2 ok; skills
+  resource read 13461 Б; read_resource meta-tool; list_resources hint;
+  набор остановлен.
 - **Финальные ревью:** arbiter APPROVE WITH MINOR, proctor APPROVE WITH
-  MINOR/ADEQUATE, paladin APPROVE.
-- **PR:** [#169](https://github.com/akrhin/mcprig/pull/169) открыт в
-  `gh/dev`; CI после фикс-коммита (lint/secrets), мерж, версия, тег и
-  релиз — за владельцем.
+  MINOR/ADEQUATE, paladin APPROVE; прежние blocker/major закрыты.
+- **Состав коммита `bebc465`:** 68 файлов — 52 modified, 5 новых Go-тестов,
+  ADR 0021, C17 и 9 аудиторских `.md` (итого 11 `.md`, закоммичены — не
+  untracked); 6 тяжёлых файлов
+  `docs/history/audits/2026-12-26-agent-ux/{findings.json,report.html,agent-mcp-calls.jsonl,evidence/hang-timeout-proof.json,evidence/load-test.json,evidence/meta-tools-raw.json}`
+  остаются untracked и в коммиты не входят.
+- **PR и релиз:** #169 OPEN/MERGEABLE в `gh/dev`; не мержился, релиз не
+  выполнялся; мерж, версия, тег и релиз — за владельцем.
 - **Остатки:** M-12 (разгрузка скилла) и внешние/апстрим §3 (M-08) — вне
-  текущего объёма; релиз, тег и версия — только по слову владельца.
+  текущего объёма; хост-конфиг и живые сервисы не трогались.
 
 ## Capability
 
@@ -130,7 +156,7 @@
 
 ## Что сделано
 
-- **Код (рабочее дерево, без коммита):** `internal/mcpserver/toolout.go`,
+- **Код (закоммичен в `bebc465`):** `internal/mcpserver/toolout.go`,
   `invoke_result.go`, `invokemany.go`, `nested.go`, `schema.go`,
   `entry.go`, `preflight.go`, `resources.go`, `search.go`, `manager.go`;
   встроенный скилл `internal/mcpserver/skilldata/mcprig-usage/SKILL.md`
@@ -173,13 +199,13 @@
   история P6/P7 отделена), этот чекпоинт; эратта раунда 2 в
   `docs/history/audits/2027-01-01-agent-ux-round2/REPORT.md` и реестр
   [UPSTREAM-NOTES.md](../history/audits/2027-01-01-agent-ux-unified/UPSTREAM-NOTES.md).
-- **Аудит-состав Docs-final:** в рабочем дереве 9 неотслеживаемых `.md`
-  аудита (раунд 1: `REPORT.md`, `AGENT-BRIEF.md`,
-  `evidence/{builtin-mcprig-usage,hunter-errors,janitor-deadcode}.md`;
+- **Аудит-состав:** 9 аудиторских `.md` (раунд 1: `REPORT.md`,
+  `AGENT-BRIEF.md`, `evidence/{builtin-mcprig-usage,hunter-errors,janitor-deadcode}.md`;
   раунд 2: `REPORT.md`; unified: `PLAN.md`, `GPT-SOL-REVIEW.md`,
-  `UPSTREAM-NOTES.md`); вместе с ADR 0021 это 10 новых `.md` (до C17),
-  после C17 — 11 untracked `.md`. Ссылки на них из ADR/CURRENT-GOAL/PLAN/
-  UPSTREAM-NOTES/REPORT разрешаются; новых ссылок на иные `.md` нет.
+  `UPSTREAM-NOTES.md`), ADR 0021 и C17 — всего 11 `.md`; все закоммичены в
+  `bebc465` (не untracked). Ссылки на них из ADR/CURRENT-GOAL/PLAN/
+  UPSTREAM-NOTES/REPORT разрешаются; новых ссылок на иные `.md` нет. 6
+  тяжёлых файлов аудита остаются untracked и в коммиты не входят.
 
 ## Ворота и доказательства
 
@@ -200,7 +226,8 @@ validator; это не финальные ворота Docs-final):
 `internal/httplisten`. Чего они НЕ проверяют: живые апстрим-серверы,
 установленную сборку, панель/контракт-e2e/sandbox/deploy-matrix, полный
 `gate.sh --full`, CI после пуша — это покрыто финальной приёмкой
-2027-01-02 (см. «Финальная приёмка») и CI PR #169 после фикс-коммита.
+2027-01-02 (см. «Финальная приёмка») и CI PR #169 run `53240918727`
+(все проверки PASS).
 
 ### Финальные ворота Docs-final
 
@@ -225,11 +252,12 @@ exit 0:
 `06-go-test.log`, `07-untracked-md.log`, `08-diff-stat.log`,
 `status-before.txt`/`status-after.txt`, `head.txt`.
 
-`git ls-files --others --exclude-standard -- '*.md'` на финальном дереве →
-11 untracked `.md`: C17, ADR 0021 и 9 аудиторских (раунд 1:
-`REPORT.md`, `AGENT-BRIEF.md`, `evidence/builtin-mcprig-usage.md`,
+На момент Docs-final `git ls-files --others --exclude-standard -- '*.md'`
+показывал 11 `.md`: C17, ADR 0021 и 9 аудиторских (раунд 1: `REPORT.md`,
+`AGENT-BRIEF.md`, `evidence/builtin-mcprig-usage.md`,
 `evidence/hunter-errors.md`, `evidence/janitor-deadcode.md`; раунд 2:
-`REPORT.md`; unified: `PLAN.md`, `GPT-SOL-REVIEW.md`, `UPSTREAM-NOTES.md`).
+`REPORT.md`; unified: `PLAN.md`, `GPT-SOL-REVIEW.md`, `UPSTREAM-NOTES.md`);
+все они закоммичены в `bebc465`.
 
 **Предварительный прогон** (validator, `validator-p4-2152148`, до
 обновления C17) — тоже PASS, все exit 0: `git diff --stat` → `40 files
@@ -240,8 +268,8 @@ changed, 2748 insertions(+), 1059 deletions(-)`; `go test` → `PASS`,
 insertions, 40.227s) — актуальные для финального дерева.
 
 На момент Docs-final `bash scripts/gate.sh` и `bash scripts/gate.sh --full`
-не запускались; финальная приёмка 2027-01-02 — GATE OK и GATE OK (full),
-EXIT=0 (см. «Финальная приёмка»). Старые логи
+ещё не запускались; на `d8de035` финальная приёмка — GATE OK и GATE OK
+(full), EXIT=0 (см. «Финальная приёмка»). Старые логи
 (`validator-p1-focused.log`, `validator-p1-full.log`,
 `validator-p1-auth.log`, `m07_final_test.log`) — промежуточные, не
 финальные.
@@ -252,24 +280,28 @@ EXIT=0 (см. «Финальная приёмка»). Старые логи
    ADR [0021](../decisions/0021-agent-ux-unified-plan.md): реализация P0/P1,
    M-06/M-07/M-10/M-11, частичная M-12, состав документов.
 2. Сверить результаты финальной приёмки (2027-01-02): `bash scripts/gate.sh`
-   и `bash scripts/gate.sh --full` — EXIT=0, живой сценарий PLAN §5 на
-   бинаре из `bebc465` — PASS (см. «Финальная приёмка»).
-3. PR #169 открыт в `gh/dev`; дождаться зелёного CI после фикс-коммита и
-   мержа; подтвердить, что `master`, теги и релиз не затронуты.
+   и `bash scripts/gate.sh --full` — EXIT=0 на `d8de035`, живой сценарий
+   PLAN §5 на бинаре из `958f77f` — PASS (см. «Финальная приёмка»).
+3. PR #169 — OPEN/MERGEABLE в `gh/dev`, CI run `53240918727` все PASS;
+   мерж и релиз — за владельцем; подтвердить, что `master`, `dev`, теги и
+   релиз не затронуты.
 4. Отдельной сессией после reload — хост-скиллы и
    `~/.config/opencode/AGENTS.md` (UPSTREAM-NOTES); решения владельца из
    PLAN §7.
 
 ## Не проверено / открытое
 
-- Финальная приёмка 2027-01-02 (оркестратор): `bash scripts/gate.sh` —
-  GATE OK EXIT=0; `bash scripts/gate.sh --full` — GATE OK (full) EXIT=0;
-  живой сценарий PLAN §5 на бинаре из `bebc465` — PASS (см. «Финальная
-  приёмка»).
-- PR #169 открыт в `gh/dev`; HEAD `bebc465` (+ последующий фикс-коммит по
-  CI после ревью); CI после фикс-коммита; мерж, версия, тег, релиз — за
-  владельцем.
-- Живая приёмка PLAN §5 выполнена 2027-01-02 на бинаре из `bebc465` — PASS.
+- Финальная приёмка 2027-01-02: `bash scripts/gate.sh` и `bash scripts/gate.sh
+  --full` — EXIT=0 на `d8de035`; живой сценарий PLAN §5 на бинаре из
+  `958f77f` — PASS (13 проверок, `live-scenario-958.log`). На `958f77f`
+  локальный gate-958 упал только на известных тайминг-флейках
+  `internal/manager` под внешней нагрузкой хоста; изолированный
+  `go test ./internal/manager -race` — PASS, CI verify — PASS (см.
+  «Финальная приёмка»).
+- PR #169 — OPEN, MERGEABLE, base `gh/dev`, head `fix/agent-ux-unified-plan`
+  (HEAD `958f77f`); CI run `53240918727` на `958f77f` — все 16 проверок
+  PASS; не мержился; мерж, версия, тег, релиз — за владельцем.
+- Живая приёмка PLAN §5 выполнена 2027-01-02 на бинаре из `958f77f` — PASS.
 - Решения владельца PLAN §7: MCP-инструмент чтения дампа (M-05; сейчас
   только указатель и Bearer), контракт `invoke_many` (M-03) в
   MINOR/PATCH, manifest-инструмент скиллов (M-06). Строгий режим
@@ -294,8 +326,8 @@ EXIT=0 (см. «Финальная приёмка»). Старые логи
   4.3% (12175 → 11654 Б), затем синхронизация контракта дала 13461 Б
   (+10.6% к базе); разгрузка не выполнена; вынос в `references/` и
   тяжёлые хост-скиллы (например `samwaf`) не делались.
-- Аудиторские 9 `.md`, ADR 0021 и C17 пока untracked в рабочем дереве;
-  коммит — за оркестратором.
+- Аудиторские 9 `.md`, ADR 0021 и C17 закоммичены в `bebc465` (всего 11
+  `.md`); 6 тяжёлых файлов аудита остаются untracked и в коммиты не входят.
 - `docs/en|ru/meta-tools.md`, `docs/en|ru/skills.md`, `CHANGELOG*` и карты
   кода обновлены в том же дереве параллельными полосами; `codemap.md`
   (`Runtime.Reload` `:958`), `internal/mcpserver/codemap.md` (fixer: P1 и

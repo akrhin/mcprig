@@ -1,30 +1,42 @@
 # Текущий этап
 
 **Статус (2027-01-02):** ветка `fix/agent-ux-unified-plan` от `gh/dev`
-`d0d62b4` (merge PR #166, P7 `fix/p6-residual-hardening`); коммит
-`bebc465` (+ последующий фикс-коммит по CI после ревью), PR
-[#169](https://github.com/akrhin/mcprig/pull/169) открыт в `gh/dev`.
-Этап — единый план агентского UX по PLAN §2/§5: P0 (M-01/M-02/M-03) и
-P1-pointer (M-04/M-05/M-09/M-07 п.4) реализованы в рабочем дереве; ранее
-M-06/M-07/M-10/M-11 реализованы, M-12 — разгрузка не выполнена, контракт
-синхронизирован; фаза Docs-final (ADR
-[0021](decisions/0021-agent-ux-unified-plan.md),
-[C17](checkpoints/C17-agent-ux-unified-plan.md), этот файл) завершена.
-Финальная приёмка 2027-01-02 (оркестратор) — PASS: `bash scripts/gate.sh` —
-GATE OK EXIT=0; `bash scripts/gate.sh --full` — GATE OK (full) EXIT=0
-(axe-core@4.14.1 через временный `NODE_PATH`, песочница/панель 45/45,
-GUI 27/27, contract-e2e, deploy-matrix, IMAGE SMOKE OK); живая приёмка
-PLAN §5 на бинаре из `bebc465` — PASS; финальные ревью — arbiter APPROVE
-WITH MINOR, proctor APPROVE WITH MINOR/ADEQUATE, paladin APPROVE.
-Ограничения: M-12 (разгрузка скилла) и внешние/апстрим §3 (M-08). Релиз не
-выполняется, `master`, теги, хост-конфиг и хост-скиллы не трогаются;
-подъём версии и следующий релиз — только по явному слову владельца.
+`d0d62b4` (merge PR #166, P7 `fix/p6-residual-hardening`); коммиты
+`bebc465` (`feat(agent-ux): единый план контракта мета-тулов M-01..M-13`),
+`d8de035` (`fix(mcprig): замечания CI lint/gitleaks и финальная приёмка в
+доках`), `958f77f` (`test(mcprig): платформо-устойчивый maxBytes и
+gitleaksignore для истории`) — HEAD `958f77f`; PR
+[#169](https://github.com/akrhin/mcprig/pull/169) — OPEN, MERGEABLE, base
+`gh/dev`, head `fix/agent-ux-unified-plan` (не мержился; релиз не
+выполнялся). Этап — единый план агентского UX по PLAN §2/§5: P0
+(M-01/M-02/M-03) и P1-pointer (M-04/M-05/M-09/M-07 п.4) реализованы и
+закоммичены (`bebc465`), M-06/M-07/M-10/M-11 реализованы, M-12 —
+разгрузка не выполнена, контракт синхронизирован; Docs-final завершена.
+Финальная приёмка 2027-01-02: `bash scripts/gate.sh` и
+`bash scripts/gate.sh --full` — EXIT=0 на `d8de035` (full — axe-core@4.14.1
+через временный `NODE_PATH`, хост не менялся; песочница все прошли,
+панель 45/45, GUI 27/27, contract-e2e PASS, deploy matrix OK, image smoke
+OK; логи `gate-final.log`, `gate-full-final.log`); живая приёмка PLAN §5
+на бинаре из `958f77f` — PASS (13 проверок, `live-scenario-958.log`);
+CI PR #169 run `53240918727` на `958f77f` — все 16 проверок PASS (verify,
+lint, secrets, acceptance, macos, windows, docker, contract-e2e,
+sandbox-e2e, docs, web, vuln, CodeQL, dependency-review, review); на
+`958f77f` локальный gate-958 упал только на известных тайминг-флейках
+`internal/manager` (reload-бюджет под внешней нагрузкой хоста:
+corp-messager jest ~88% CPU), изолированный `go test ./internal/manager
+-race` — PASS, CI verify — PASS; `958f77f` меняет только тесты
+(`.gitleaksignore`, `agent_ux_p0_test.go`, `agent_ux_p1_test.go`).
+Финальные ревью — arbiter APPROVE WITH MINOR, proctor APPROVE WITH
+MINOR/ADEQUATE, paladin APPROVE; прежние blocker/major закрыты.
+Ограничения: M-12 (разгрузка скилла) и внешние/апстрим §3 (M-08).
+`master`, `dev`, теги, хост-конфиг и хост-скиллы не трогались; мерж PR и
+следующий релиз — за владельцем (по явному слову владельца).
 
 ## Единый план агентского UX (2027-01-01)
 
-Ветка `fix/agent-ux-unified-plan` от `gh/dev` `d0d62b4`; HEAD `bebc465`
-(+ последующий фикс-коммит), PR #169 открыт в `gh/dev`; релиз не
-выполняется. Источники и решения:
+Ветка `fix/agent-ux-unified-plan` от `gh/dev` `d0d62b4`; HEAD `958f77f`
+(`bebc465`, `d8de035`, `958f77f`), PR #169 — OPEN, MERGEABLE в `gh/dev`;
+релиз не выполняется. Источники и решения:
 
 - [PLAN.md](history/audits/2027-01-01-agent-ux-unified/PLAN.md) — единый
   реестр M-01…M-13, §3 (внешние), §5 (фазы), §7 (открытые решения);
@@ -93,9 +105,10 @@ WITH MINOR, proctor APPROVE WITH MINOR/ADEQUATE, paladin APPROVE.
   сессия после reload.
 - **Docs-final — завершена:** ADR 0021, этот файл, C17; финальные ворота
   Docs-final (validator, итоговое дерево) — PASS, подробности в C17;
-  аудиторские материалы — 9 `.md` в рабочем дереве (раунды 1–2 и unified;
-  всего 11 untracked `.md` с ADR и C17) — входят в подготовленный состав
-  этапа и коммитятся оркестратором.
+  аудиторские материалы — 9 `.md` (раунды 1–2 и unified), ADR 0021 и C17 —
+  всего 11 `.md`, закоммичены в `bebc465` (не untracked); 6 тяжёлых
+  файлов аудита `docs/history/audits/2026-12-26-agent-ux/{findings.json,report.html,agent-mcp-calls.jsonl,evidence/hang-timeout-proof.json,evidence/load-test.json,evidence/meta-tools-raw.json}`
+  остаются untracked и в коммиты не входят.
 
 Цель этапа: закрыть остаточные дефекты агентского UX из PLAN §2 в порядке
 §6 (P0 → P1 восстановление/скиллы/валидация → диагностика), не ослабляя
@@ -128,15 +141,21 @@ RUN=80/PASS=80). Карты кода согласованы: `node scripts/codem
 `No changes detected.`; `node scripts/tests/codemap-test.mjs` → exit 0,
 `codemap-test: PASS`. Подробности — в
 [C17](checkpoints/C17-agent-ux-unified-plan.md). Финальная приёмка
-2027-01-02 (оркестратор) — PASS: `bash scripts/gate.sh` и
-`bash scripts/gate.sh --full` — EXIT=0, живой сценарий PLAN §5 на бинаре из
-`bebc465` — PASS, ревью — arbiter APPROVE WITH MINOR, proctor APPROVE WITH
-MINOR/ADEQUATE, paladin APPROVE; подробности — в C17.
+2027-01-02: `bash scripts/gate.sh` и `bash scripts/gate.sh --full` — EXIT=0
+на `d8de035`; живой сценарий PLAN §5 на бинаре из `958f77f` — PASS
+(13 проверок); CI PR #169 run `53240918727` на `958f77f` — все 16 проверок
+PASS; на `958f77f` локальный gate-958 упал только на известных
+тайминг-флейках `internal/manager` под внешней нагрузкой хоста,
+изолированный `go test ./internal/manager -race` — PASS и CI verify — PASS;
+`958f77f` меняет только тесты; ревью — arbiter APPROVE WITH MINOR, proctor
+APPROVE WITH MINOR/ADEQUATE, paladin APPROVE (прежние blocker/major
+закрыты); подробности — в C17.
 
 Приёмка этапа: финальные ревью — APPROVE WITH MINOR/APPROVE, `gate.sh` и
-`gate.sh --full` — EXIT=0, живой сценарий PASS; PR #169 — в `gh/dev`, CI
-после фикс-коммита; решение — ADR 0021, приёмка — C17. Релиз — только по
-явному слову владельца.
+`gate.sh --full` — EXIT=0 на `d8de035`, живой сценарий PASS на `958f77f`;
+PR #169 — OPEN/MERGEABLE в `gh/dev`, CI — 16/16 PASS; решение — ADR 0021,
+приёмка — C17; мерж и релиз — за владельцем. Релиз — только по явному
+слову владельца.
 
 Не-цели этапа:
 
@@ -153,8 +172,8 @@ MINOR/ADEQUATE, paladin APPROVE; подробности — в C17.
 
 Открытые:
 
-- PR #169 в `gh/dev`: CI после фикс-коммита lint/secrets и мерж — за
-  оркестратором/lead.
+- PR #169 — OPEN/MERGEABLE в `gh/dev`, CI run `53240918727` — 16/16 PASS;
+  мерж и релиз — за владельцем.
 - Решения владельца из PLAN §7: MCP-инструмент чтения дампа (M-05),
   строгий режим неизвестных ключей (M-07 — реализован), контракт
   `invoke_many` (M-03) в MINOR/PATCH, manifest-инструмент скиллов (M-06).
@@ -500,8 +519,7 @@ P1–P5 приняты мержем в `dev`; P6 идёт через откры�
   владельца; отчёты внешних ревью/аудита вне репозитория не коммитятся.
   **Поправка 2027-01-01:** ограничение относилось к этапу P6 и снято для
   этапа «Единый план агентского UX» — аудиты раундов 1–2 и unified (9 `.md`
-  плюс ADR 0021) входят в подготовленный состав этапа и коммитятся
-  оркестратором.
+  плюс ADR 0021 и C17) закоммичены в `bebc465`.
 - Переписывать опубликованные секции CHANGELOG (`0.10.0` и старше) и старые
   HDAE-записи; выдумывать номера CI-прогонов и даты — только зафиксированные
   факты.
